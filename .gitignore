@@ -1,0 +1,7 @@
+upstream/
+gamedata/
+build*/
+*.out
+callgrind.*
+run/
+*.log

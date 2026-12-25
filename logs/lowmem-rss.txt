@@ -1,0 +1,5 @@
+base: # VmHWM:	   79144 kB # RssAnon:	   61904 kB 
+lowmem: # VmHWM:	   70272 kB # RssAnon:	   53024 kB 
+superlowmem: # VmHWM:	   69604 kB # RssAnon:	   52400 kB 
+superlow_nosound: # VmHWM:	   63624 kB # RssAnon:	   46572 kB 
+train_low (-superlowmem -nosound -nomusic): # VmHWM:	   51368 kB # RssAnon:	   34044 kB 

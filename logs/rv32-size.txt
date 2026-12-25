@@ -1,0 +1,38 @@
+text+rodata bytes of the objects, before the link (no dead code removed), by folder:
+  2dlib/            8 objects  text    49479  data      28  bss     4212
+  AudioEncode/      3 objects  text    12623  data     200  bss        4
+  bitmap/           7 objects  text    52628  data      28  bss  1708825
+  cfile/            3 objects  text    26106  data      32  bss     1148
+  ddebug/           4 objects  text     5309  data      88  bss     2370
+  ddio/            11 objects  text    99373  data    1786  bss     5747
+  Descent3/       133 objects  text  2206816  data   30990  bss  8317635
+  fix/              1 objects  text     1274  data       0  bss     2312
+  grtext/           3 objects  text    22839  data     118  bss    21171
+  libmve/           6 objects  text    13775  data      20  bss    39032
+  linux/            5 objects  text    13839  data      48  bss      794
+  logger/           1 objects  text     5680  data       4  bss      140
+  manage/          10 objects  text   178155  data     100  bss   400525
+  md5/              1 objects  text     1968  data       0  bss        0
+  misc/             3 objects  text     2954  data       8  bss        0
+  model/            2 objects  text    55291  data      24  bss   516713
+  module/           1 objects  text     4716  data       4  bss        8
+  music/            4 objects  text    22683  data      16  bss       16
+  netcon/           8 objects  text   266042  data    1635  bss   139980
+  netgames/        31 objects  text   436810  data     370  bss    34791
+  networking/       1 objects  text    25677  data      28  bss   230824
+  physics/          4 objects  text   104557  data      24  bss   290103
+  renderer/        10 objects  text    78611  data     513  bss    28721
+  rtperformance/    1 objects  text      264  data       1  bss       59
+  scripts/         58 objects  text  1698576  data   30060  bss    57154
+  sndlib/           8 objects  text    49826  data     563  bss   501572
+  stream_audio/     2 objects  text    13708  data      28  bss      276
+  third_party/      2 objects  text    23896  data      52  bss        4
+  tools/            2 objects  text     9752  data      12  bss        0
+  ui/              15 objects  text    68718  data      60  bss      199
+  unzip/            1 objects  text     3630  data       8  bss        0
+  vecmat/           1 objects  text    13168  data       4  bss        4
+script modules (each is a shared library upstream):
+  58 objects, text 1698576 in all, largest 111513
+trial link of the executable (--gc-sections, entry main, unresolved symbols ignored, libstdc++ and libc linked):
+   text	   data	    bss	    dec	    hex	filename
+2553003	  28204	11968268	14549475	 de01e3	../trial.elf

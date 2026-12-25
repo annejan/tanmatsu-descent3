@@ -1,0 +1,40 @@
+total 1778525094, scout instrumentation 388354992, engine 1390170102
+frames 428: 3.25 M instructions a frame (engine, GL driver absent)
+by source folder (M a frame):
+  libc/libstdc++/libm      0.98
+  renderer                 0.61
+  Descent3                 0.54
+  physics                  0.27
+  third_party              0.24
+  model                    0.16
+  sndlib                   0.10
+  glm                      0.08
+  vecmat                   0.07
+  fix                      0.06
+  grtext                   0.06
+  bitmap                   0.02
+  lib                      0.02
+  ddio                     0.01
+top functions (K a frame):
+      292  /usr/src/debug/glibc-2.44/string/../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S:__memcpy_avx_unaligned_erms 
+      144  third_party/libacm/decode.c:juggle 
+       93  /usr/src/debug/glibc-2.44/string/../sysdeps/x86_64/multiarch/memset-vec-unaligned-erms.S:__memset_avx2_unaligned_erms 
+       79  model/newstyle.cpp:RenderSubmodelFace(poly_model*, bsp_info*, int) 
+       69  renderer/HardwarePoints.cpp:g3_CodePoint(g3Point*) 
+       59  sndlib/hlsoundlib.cpp:hlsSystem::ComputePlayInfo(int, vec<float, 3ul, (align)8, 8ul>*, vec<float, 3ul, (align)8, 8ul>*, 
+       53  /usr/src/debug/glibc-2.44/string/../sysdeps/x86_64/multiarch/memcmp-avx2-movbe.S:__memcmp_avx2_movbe 
+       52  renderer/HardwareBaseGPU.cpp:DeterminePointColor(g3Point const*, bool, bool, bool) 
+       49  renderer/HardwareBaseGPU.cpp:rend_DrawPolygon3D(int, g3Point**, int, int) 
+       47  /usr/src/debug/glibc-2.44/string/../sysdeps/x86_64/multiarch/strcmp-avx2.S:__strcasecmp_avx2 
+       46  renderer/HardwareOpenGL.cpp:opengl_TranslateBitmapToOpenGL(int, int, int, int, int) 
+       41  renderer/ShaderProgram.h:ShaderProgram<PosColorUV2Vertex>::getUniformId(std::__cxx11::basic_string<char, std::char_trait
+       39  /usr/include/c++/16/bits/hashtable.h:ShaderProgram<PosColorUV2Vertex>::getUniformId(std::__cxx11::basic_string<char, std
+       39  build-deps/prefix/include/glm/detail/type_mat4x4.inl:glm::mat<4, 4, float, (glm::qualifier)0> glm::operator*<float, (glm
+       37  physics/findintersection.cpp:fvi_room(int, int, int) [clone .isra.0] 
+       35  physics/physics.cpp:do_physics_sim(object*) 
+       34  Descent3/object.cpp:ObjGet(int) 
+       34  Descent3/render.cpp:RenderFace(room*, int) 
+       33  build-deps/prefix/include/glm/detail/type_vec4.inl:glm::mat<4, 4, float, (glm::qualifier)0> glm::operator*<float, (glm::
+       33  physics/findintersection.cpp:check_line_to_face(vec<float, 3ul, (align)8, 8ul>*, vec<float, 3ul, (align)8, 8ul>*, float*
+       32  renderer/HardwareOpenGL.cpp:gpu_RenderPolygon(PosColorUVVertex*, unsigned int) 
+       32  /usr/include/c++/16/bits/basic_string.tcc:void std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<c

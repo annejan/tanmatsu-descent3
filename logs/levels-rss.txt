@@ -1,0 +1,6 @@
+level 1 maxrss_kb=81348 elapsed=122.54
+level 2 maxrss_kb=94504 elapsed=164.91
+level 3 maxrss_kb=98868 elapsed=150.01
+level 4 maxrss_kb=107604 elapsed=161.21
+level 8 maxrss_kb=110032 elapsed=153.38
+level 15 maxrss_kb=109780 elapsed=181.37

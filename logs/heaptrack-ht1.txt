@@ -1,0 +1,41 @@
+peak heap memory consumption: 79.32M
+17.30M 9 opengl_Init(oeApplication*, renderer_preferred_state*)::mem_rmalloc<>
+12.81M 1198 bm_AllocateMemoryForIndex(int, int, int, int)
+9.29M 1 RoomMemInit(int, int, int, int)::mem_rmalloc<>
+7.65M 20503 ComputeAABB(bool)::mem_rmalloc<>
+5.36M 331 bm_page_in_file(int)
+4.71M 166 SoundLoadWaveFile(char const*, float, int, bool, bool, int*)::mem_rmalloc<>
+4.46M 1 InitTerrain()::mem_rmalloc<>
+4.16M 786 AllocObjectID(int, bool, bool, bool)::mem_rmalloc<>
+2.62M 1 InitLightmapInfo(int)::mem_rmalloc<>
+1.78M 60 lm_AllocLightmap(int, int)
+1.57M 1 InitTerrain()::mem_rmalloc<>
+1000.00K 1 InitDynamicLighting()
+637.44K 332 AllocObjectID(int, bool, bool, bool)::mem_rmalloc<>
+521.68K 2351 ReadNewModelFile::mem_rmalloc<>
+520.00K 1 InitVisEffects()::mem_rmalloc<>
+484.80K 384 ComputeAABB(bool)::mem_rmalloc<>
+480.42K 456 ReadNewModelFile::mem_rmalloc<>
+303.99K 5846 std::__detail::_MakeUniq<>::__single_object std::make_unique<>()
+299.97K 89 SetObjectControlType(object*, int)::mem_rmalloc<>
+276.21K 1369 ReadNewModelFile::mem_rmalloc<>
+238.91K 19 grfont_Load(char const*)::mem_rmalloc<>
+221.12K 3455 AllocSpecialFace(int, int, bool, int)::mem_rmalloc<>
+185.24K 131 ReadNewModelFile::mem_rmalloc<>
+169.68K 3405 0x7fbb4f3174e6
+166.50K 314 ReadNewModelFile::mem_rmalloc<>
+161.60K 101 ComputeAABB(bool)::mem_rmalloc<>
+155.66K 233 SetupObjectLightmapMemory(object*)::mem_rmalloc<>
+141.07K 6 opengl_InitCache()::mem_rmalloc<>
+131.07K 1 InitTerrain()
+131.07K 1 InitLightmapInfo(int)::mem_rmalloc<>
+102.55K 2356 AllocSpecialFace(int, int, bool, int)::mem_rmalloc<>
+98.50K 89 SetupObjectLightmapMemory(object*)
+89.28K 22121 0x7fbb4eec5fd3
+86.02K 3 InitTerrain()
+71.37K 94 ReadRoom(CFILE*, room*, int)::mem_rmalloc<>
+70.53K 6 opengl_InitCache()::mem_rmalloc<>
+60.35K 456 ReadNewModelFile::mem_rmalloc<>
+57.28K 1096 std::__new_allocator<>::allocate(unsigned long, void const*)
+46.77K 8 std::__new_allocator<>::allocate(unsigned long, void const*)
+44.12K 271 ObjCreateEffectInfo(object*)::mem_rmalloc<>

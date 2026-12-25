@@ -1,0 +1,46 @@
+Tour, views in and at rooms: 1660 frames
+                                           median      p90      p99      max     mean
+  host CPU ms in the game frame              1.82     2.30     2.86     9.13     1.87
+  polygons (all)                              552      959     1552     1940      624
+  triangles (all)                             863     1572     2516     3152      981
+    of them with a lightmap                   246      689     1471     1856      332
+    of them blended (3D)                      492      923     1710     2183      578
+    of them 2D (HUD, text)                    118      166      166      174      133
+  3D area / view area (overdraw)             1.77     2.77     4.13     6.61     1.93
+    lightmapped part                         1.28     1.85     2.96     3.64     1.38
+    blended part                             0.43     1.42     2.40     5.24     0.62
+  2D area / view area                        0.03     0.04     1.03     1.03     0.06
+  textures bound                               43       64       92      123       45
+    their bytes at 16 bit, KB                 686     1064     1534     1852      724
+  lightmap pages bound                          4        8       16       21        5
+    their bytes at 16 bit, KB                 128      256      512      672      146
+Tour, views over the terrain: 1024 frames
+                                           median      p90      p99      max     mean
+  host CPU ms in the game frame              1.56     2.16     2.57     9.90     1.65
+  polygons (all)                              671     1478     1783     1908      838
+  triangles (all)                            1118     2663     3214     3446     1450
+    of them with a lightmap                   390     1253     1586     1777      528
+    of them blended (3D)                      846     2263     2776     3031     1134
+    of them 2D (HUD, text)                    118      118      118      126      118
+  3D area / view area (overdraw)             2.19     3.48     7.08     9.38     2.48
+    lightmapped part                         0.71     1.25     1.66     2.39     0.75
+    blended part                             1.18     2.43     6.05     8.38     1.46
+  2D area / view area                        0.03     0.03     0.03     0.05     0.03
+  textures bound                               41       75       90       97       46
+    their bytes at 16 bit, KB                 594      990     1262     1336      674
+  lightmap pages bound                          2        7       10       13        3
+    their bytes at 16 bit, KB                  64      224      320      416       98
+# detail: terrain 90 cells, specular 0, dynamic light 0, mirrors 0, fog 1, coronas 1, procedurals 0, halos 1, scorches 1, object complexity 0
+# tour: 2684 views, starts at game frame 252, 2 frames each
+# tour done at game frame 5620
+# distinct textures bound in the run: 593, 4241408 texels; lightmaps: 166, 2719744 texels
+# tex 32x32: 150
+# tex 64x64: 262
+# tex 128x128: 180
+# tex 256x256: 1
+# lm 128x128 (square size): 166
+# VmHWM:	  109964 kB
+# VmRSS:	  109964 kB
+# RssAnon:	   92716 kB
+# RssFile:	   17248 kB
+# VmData:	  133576 kB
