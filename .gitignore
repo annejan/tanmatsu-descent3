@@ -1,6 +1,7 @@
 upstream/
 gamedata/
 build*/
+!tools/build*
 *.out
 callgrind.*
 run/

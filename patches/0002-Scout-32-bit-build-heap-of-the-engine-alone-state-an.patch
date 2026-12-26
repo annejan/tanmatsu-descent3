@@ -1,0 +1,924 @@
+From 05493199051bfa673c3fb9332522791ce805981c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:08:31 +0100
+Subject: [PATCH 2/2] Scout: 32-bit build, heap of the engine alone, state and
+ picture hashes, save/load/warp plan
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesave.cpp       |   1 +
+ Descent3/gamesequence.cpp   |   2 +-
+ Descent3/scout_tour.cpp     | 184 +++++++++++++++++++++++++------
+ ddio/mock_timer.cpp         |   2 +-
+ lib/scout.h                 |  22 ++++
+ misc/psrand.cpp             |   2 +-
+ renderer/CMakeLists.txt     |   2 +
+ renderer/HardwareOpenGL.cpp |  16 +--
+ renderer/scout.cpp          |  52 ++++++++-
+ renderer/scout_heap.cpp     | 208 ++++++++++++++++++++++++++++++++++++
+ renderer/scout_pic.cpp      | 147 +++++++++++++++++++++++++
+ sndlib/sdlsound.cpp         |  11 +-
+ 12 files changed, 605 insertions(+), 44 deletions(-)
+ create mode 100644 renderer/scout_heap.cpp
+ create mode 100644 renderer/scout_pic.cpp
+
+diff --git a/Descent3/gamesave.cpp b/Descent3/gamesave.cpp
+index cf56e51..7f95059 100644
+--- a/Descent3/gamesave.cpp
++++ b/Descent3/gamesave.cpp
+@@ -319,6 +319,7 @@ void SGSSnapshot(CFILE *fp);
+ 
+ // we need this directory to load the savegame from
+ static std::filesystem::path LGS_Path;
++void scout_set_load_path(const char *p) { LGS_Path = p; }
+ 
+ extern int Times_game_restored;
+ // available for all.
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 87bba0f..6945c4b 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1095,7 +1095,7 @@ int Game_interface_mode = GAME_INTERFACE;    // game interface mode (options men
+ extern bool FirstGame;
+ 
+ static bool Level_started = false;
+-static int Level_warp_next = 0;
++int Level_warp_next = 0;
+ 
+ #ifdef E3_DEMO
+ extern float E3_TIME_LIMIT;
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 3fafc59..900bb1f 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -6,6 +6,7 @@
+ // Each move is written to the log as "T gframe kind room portal".
+ #include <cstdio>
+ #include <cstdlib>
++#include <string>
+ #include <vector>
+ 
+ #include "scout.h"
+@@ -61,30 +62,60 @@ static void build() {
+     }
+ }
+ 
+-void scout_tour_step(long game_frame) {
+-  static int per = -1;
+-  static long start = -1;
+-  if (game_frame == 0) {
+-    if (const char *d = getenv("D3SCOUT_DETAIL")) // 0 low, 1 medium, 2 high, 3 very high
+-      ConfigSetDetailLevel(atoi(d));
+-    if (FILE *f = scout_log_file())
+-      fprintf(f, "# detail: terrain %.0f cells, specular %d, dynamic light %d, mirrors %d, fog %d, coronas %d, "
+-                 "procedurals %d, halos %d, scorches %d, object complexity %d\n",
+-              Detail_settings.Terrain_render_distance / TERRAIN_SIZE, Detail_settings.Specular_lighting,
+-              Detail_settings.Dynamic_lighting, Detail_settings.Mirrored_surfaces, Detail_settings.Fog_enabled,
+-              Detail_settings.Coronas_enabled, Detail_settings.Procedurals_enabled, Detail_settings.Powerup_halos,
+-              Detail_settings.Scorches_enabled, Detail_settings.Object_complexity);
+-  }
+-  if (per < 0) {
+-    const char *t = getenv("D3SCOUT_TOUR");
+-    per = t ? atoi(t) : 0;
++
++// One number for the state of the game: every object, the clock and the random number generator.
++#include "game.h"
++#include "gamesequence.h"
++#include "gamesave.h"
++#include "psrand.h"
++#include "weapon.h"
++void FireWeaponFromPlayer(object *objp, int weapon_type, int down_count, bool down_state, float down_time);
++#include "vecmat.h"
++extern int32_t ps_holdrand;
++extern int Level_warp_next;
++void scout_set_load_path(const char *p);
++
++static unsigned fnv(unsigned h, const void *p, size_t n) {
++  for (size_t i = 0; i < n; i++)
++    h = (h ^ ((const uint8_t *)p)[i]) * 16777619u;
++  return h;
++}
++static unsigned state_hash() {
++  unsigned h = 2166136261u;
++  h = fnv(h, &Gametime, 4);
++  h = fnv(h, &ps_holdrand, 4);
++  for (int i = 0; i <= Highest_object_index; i++) {
++    const object &o = Objects[i];
++    int t[4] = {o.type, o.id, o.roomnum, (int)o.flags};
++    h = fnv(h, t, sizeof t);
++    if (o.type == OBJ_NONE)
++      continue;
++    h = fnv(h, &o.pos, sizeof o.pos);
++    h = fnv(h, &o.orient, sizeof o.orient);
++    h = fnv(h, &o.shields, sizeof o.shields);
++    if (o.movement_type == MT_PHYSICS)
++      h = fnv(h, &o.mtype.phys_info.velocity, sizeof(vector));
+   }
+-  if (per <= 0 || !Player_object)
+-    return;
+-  if (start < 0) {
+-    if (Cinematic_inuse || game_frame < 30)
+-      return;
+-    start = game_frame;
++  return h;
++}
++
++// D3SCOUT_PLAN: steps with commas between them: tour, wait:<frames>, save, load, warp:<level>, exit.
++// D3SCOUT_FIRE=k: at every k-th view the player fires both weapons.
++// D3SCOUT_PICS=<dir>, D3SCOUT_PICSTRIDE=k: a picture of the second frame at every k-th view.
++static std::vector<std::string> plan;
++static size_t pi;
++static long tour_start = -1, step_start = -1;
++static int tour_no;
++
++static bool tour(long game_frame, int per) { // true when done
++  static int fire = getenv("D3SCOUT_FIRE") ? atoi(getenv("D3SCOUT_FIRE")) : 0;
++  static const char *pics = getenv("D3SCOUT_PICS");
++  static int pstride = getenv("D3SCOUT_PICSTRIDE") ? atoi(getenv("D3SCOUT_PICSTRIDE")) : 40;
++  if (tour_start < 0) {
++    ScoutHostScope hs;
++    tour_start = game_frame;
++    tour_no++;
++    views.clear();
+     build();
+     if (const char *st = getenv("D3SCOUT_TOUR_STRIDE")) { // keep every n-th view
+       int n = atoi(st);
+@@ -96,16 +127,23 @@ void scout_tour_step(long game_frame) {
+     }
+     Players[Player_num].flags |= PLAYER_FLAGS_INVULNERABLE;
+     if (FILE *f = scout_log_file())
+-      fprintf(f, "# tour: %zu views, starts at game frame %ld, %d frames each\n", views.size(), start, per);
++      fprintf(f, "# tour: %zu views, starts at game frame %ld, %d frames each\n", views.size(), tour_start, per);
++  }
++  if (scout_pic_on()) {
++    char fn[300] = "";
++    static int n;
++    if (pics)
++      snprintf(fn, sizeof fn, "%s/t%d-%05ld.ppm", pics, tour_no, (game_frame - tour_start) / per);
++    unsigned h = scout_pic_end(pics ? fn : nullptr);
++    if (FILE *f = scout_log_file())
++      fprintf(f, "X %d %ld %08x\n", ++n, game_frame, h);
+   }
+-  long i = (game_frame - start) / per;
++  long i = (game_frame - tour_start) / per;
+   if (i >= (long)views.size()) {
+-    if ((game_frame - start) % per == 0 && i == (long)views.size())
+-      if (FILE *f = scout_log_file())
+-        fprintf(f, "# tour done at game frame %ld\n", game_frame);
+-    if (getenv("D3SCOUT_TOUR_EXIT"))
+-      scout_exit();
+-    return;
++    if (FILE *f = scout_log_file())
++      fprintf(f, "# tour done at game frame %ld\n", game_frame);
++    tour_start = -1;
++    return true;
+   }
+   View &v = views[i];
+   matrix m;
+@@ -116,7 +154,89 @@ void scout_tour_step(long game_frame) {
+   Player_object->movement_type = MT_NONE; // no physics: a view point may be a little outside its room
+   Player_object->mtype.phys_info.velocity = vector{};
+   Player_object->mtype.phys_info.rotvel = vector{};
+-  if ((game_frame - start) % per == 0)
++  bool first = (game_frame - tour_start) % per == 0;
++  if (first)
+     if (FILE *f = scout_log_file())
+       fprintf(f, "T %ld %d %d %d\n", game_frame, v.kind, v.a, v.b);
++  if (first && fire && i % fire == 0) {
++    FireWeaponFromPlayer(Player_object, PW_PRIMARY, 1, true, 0.016f);
++    FireWeaponFromPlayer(Player_object, PW_SECONDARY, 1, true, 0.016f);
++  }
++  if (!first && pstride > 0 && i % pstride == 0 && (game_frame - tour_start) % per == 1)
++    scout_pic_begin();
++  return false;
++}
++
++void scout_tour_step(long game_frame) {
++  static int per = -1;
++  if (game_frame == 0) {
++    scout_phase("loaded");
++    if (const char *d = getenv("D3SCOUT_DETAIL")) // 0 low, 1 medium, 2 high, 3 very high
++      ConfigSetDetailLevel(atoi(d));
++    ScoutHostScope hs;
++    const char *p = getenv("D3SCOUT_PLAN");
++    std::string a = p ? p : "tour,exit";
++    for (size_t b = 0; b <= a.size();) {
++      size_t e = a.find(',', b);
++      if (e == std::string::npos)
++        e = a.size();
++      plan.push_back(a.substr(b, e - b));
++      b = e + 1;
++    }
++  }
++  if (FILE *f = scout_log_file())
++    fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
++  if (per < 0) {
++    const char *t = getenv("D3SCOUT_TOUR");
++    per = t ? atoi(t) : 0;
++  }
++  if (per <= 0 || !Player_object || pi >= plan.size())
++    return;
++  if (Cinematic_inuse || game_frame < 30)
++    return;
++  if (step_start < 0) {
++    if (pi == 0)
++      scout_phase("intro"); // the opening cinematic
++    step_start = game_frame;
++  }
++  const std::string &st = plan[pi];
++  bool done = true;
++  std::string name = st;
++  if (st == "tour") {
++    done = tour(game_frame, per);
++  } else if (st.rfind("wait:", 0) == 0) {
++    done = game_frame - step_start >= atoi(st.c_str() + 5);
++  } else if (st == "save") {
++    const char *f = getenv("D3SCOUT_SAVEFILE");
++    bool ok = SaveGameState(f ? f : "scout.sav", "scout");
++    name += ok ? "-ok" : "-FAILED";
++  } else if (st == "load") {
++    // the sequencer loads before the next frame, so the peak is logged one step later
++    if (game_frame == step_start) {
++      const char *f = getenv("D3SCOUT_SAVEFILE");
++      scout_set_load_path(f ? f : "scout.sav");
++      SetGameState(GAMESTATE_LOADGAME);
++      done = false;
++    } else
++      done = game_frame - step_start >= 3;
++  } else if (st.rfind("warp:", 0) == 0) {
++    if (game_frame == step_start) {
++      Level_warp_next = atoi(st.c_str() + 5);
++      SetGameState(GAMESTATE_LVLWARP);
++      done = false;
++    } else
++      done = game_frame - step_start >= 40;
++  } else if (st == "exit") {
++    scout_exit();
++  }
++  if (done) {
++    for (char &c : name)
++      if (c == ':')
++        c = '-';
++    char b[80];
++    snprintf(b, sizeof b, "%zu-%s", pi, name.c_str());
++    scout_phase(b);
++    pi++;
++    step_start = -1;
++  }
+ }
+diff --git a/ddio/mock_timer.cpp b/ddio/mock_timer.cpp
+index eef36b9..89028cc 100644
+--- a/ddio/mock_timer.cpp
++++ b/ddio/mock_timer.cpp
+@@ -40,7 +40,7 @@ namespace D3 {
+ 
+ namespace ChronoTimerInternals {
+   std::atomic<std::thread::id> main_thread_;
+-  bool skip_realtime_;
++  bool skip_realtime_ = std::getenv("D3SCOUT_LOG") != nullptr; // scout: as fast as the PC can
+ }
+ using namespace ChronoTimerInternals;
+ 
+diff --git a/lib/scout.h b/lib/scout.h
+index df8ef3e..5f21915 100644
+--- a/lib/scout.h
++++ b/lib/scout.h
+@@ -21,3 +21,25 @@ void scout_game_frame(void (*frame)());
+ extern void (*scout_tour_hook)(long game_frame);
+ void scout_tour_step(long game_frame);
+ void scout_exit(); // write the summary and leave
++
++// --- memory-cuts round ---
++#include <cstddef>
++struct ScoutHostScope { ScoutHostScope(); ~ScoutHostScope(); }; // allocations inside are not the engine's
++void *scout_host_malloc(size_t n);
++void *scout_host_realloc(void *p, size_t n);
++size_t scout_heap_cur();
++size_t scout_heap_blocks();
++size_t scout_heap_host();
++size_t scout_heap_peak(bool reset);
++void scout_heap_dump(const char *file);
++void scout_pic_begin();
++bool scout_pic_on();
++void scout_pic_clearz();
++void scout_pic_bind(int slot, int handle, int lightmap);
++void scout_pic_poly(const float (*clip)[4], const void *verts, int stride, int nv, int ntex, int at, int ztest, int zwrite);
++unsigned scout_pic_end(const char *file);
++void scout_set_zwrite(int on);
++unsigned scout_poly_hash(bool reset); // over everything handed to the GPU since the last reset
++extern void (*scout_audio_hook)();    // mixes one frame of sound in the game thread
++void scout_phase(const char *name);   // logs heap now and highest since the last phase
++void scout_bind(int slot, int handle, int lightmap);
+diff --git a/misc/psrand.cpp b/misc/psrand.cpp
+index 69b7cd8..2492199 100644
+--- a/misc/psrand.cpp
++++ b/misc/psrand.cpp
+@@ -36,7 +36,7 @@
+ 
+ #include "psrand.h"
+ 
+-static int32_t ps_holdrand = 1L;
++int32_t ps_holdrand = 1L;
+ 
+ // These are adapted from the C runtime lib. Pretty simple.
+ 
+diff --git a/renderer/CMakeLists.txt b/renderer/CMakeLists.txt
+index c76770a..30e3ea0 100644
+--- a/renderer/CMakeLists.txt
++++ b/renderer/CMakeLists.txt
+@@ -28,6 +28,8 @@ set(CPPS
+   HardwareSetup.cpp
+   HardwareTransforms.cpp
+   scout.cpp
++  scout_heap.cpp
++  scout_pic.cpp
+ )
+ 
+ add_library(renderer STATIC ${HEADERS} ${CPPS})
+diff --git a/renderer/HardwareOpenGL.cpp b/renderer/HardwareOpenGL.cpp
+index 4f43a56..0ba33a3 100644
+--- a/renderer/HardwareOpenGL.cpp
++++ b/renderer/HardwareOpenGL.cpp
+@@ -579,9 +579,9 @@ int opengl_Init(oeApplication *app, renderer_preferred_state *pref_state) {
+   opengl_InitCache();
+ 
+   if (OpenGL_packed_pixels) {
+-    opengl_packed_Upload_data = mem_rmalloc<uint16_t>(2048 * 2048);
+-    opengl_packed_Translate_table = mem_rmalloc<uint16_t>(65536);
+-    opengl_packed_4444_translate_table = mem_rmalloc<uint16_t>(65536);
++    opengl_packed_Upload_data = (uint16_t *)scout_host_malloc((2048 * 2048) * sizeof(uint16_t));
++    opengl_packed_Translate_table = (uint16_t *)scout_host_malloc((65536) * sizeof(uint16_t));
++    opengl_packed_4444_translate_table = (uint16_t *)scout_host_malloc((65536) * sizeof(uint16_t));
+ 
+     ASSERT(opengl_packed_Upload_data);
+     ASSERT(opengl_packed_Translate_table);
+@@ -626,9 +626,9 @@ int opengl_Init(oeApplication *app, renderer_preferred_state *pref_state) {
+       opengl_packed_4444_translate_table[i] = INTEL_INT(pix);
+     }
+   } else {
+-    opengl_Upload_data = mem_rmalloc<uint32_t>(2048 * 2048);
+-    opengl_Translate_table = mem_rmalloc<uint32_t>(65536);
+-    opengl_4444_translate_table = mem_rmalloc<uint32_t>(65536);
++    opengl_Upload_data = (uint32_t *)scout_host_malloc((2048 * 2048) * sizeof(uint32_t));
++    opengl_Translate_table = (uint32_t *)scout_host_malloc((65536) * sizeof(uint32_t));
++    opengl_4444_translate_table = (uint32_t *)scout_host_malloc((65536) * sizeof(uint32_t));
+ 
+     ASSERT(opengl_Upload_data);
+     ASSERT(opengl_Translate_table);
+@@ -1320,6 +1320,7 @@ void rend_Close() {
+ }
+ 
+ void gpu_BindTexture(int handle, int map_type, int slot) {
++  scout_bind(slot, handle, map_type == MAP_TYPE_LIGHTMAP);
+   opengl_MakeBitmapCurrent(handle, map_type, slot);
+   opengl_MakeWrapTypeCurrent(handle, map_type, slot);
+   opengl_MakeFilterTypeCurrent(handle, map_type, slot);
+@@ -1452,6 +1453,8 @@ void rend_SetTextureType(texture_type state) {
+ 
+ void rend_StartFrame(int x1, int y1, int x2, int y2, int clear_flags) {
+   if (clear_flags & RF_CLEAR_ZBUFFER) {
++    if (scout_pic_on())
++      scout_pic_clearz();
+     dglClear(GL_DEPTH_BUFFER_BIT);
+   }
+   gpu_state.clip_x1 = x1;
+@@ -1758,6 +1761,7 @@ void rend_Screenshot(int bm_handle) {
+ 
+ // Enables/disables writes the depth buffer
+ void rend_SetZBufferWriteMask(int state) {
++  scout_set_zwrite(state);
+   OpenGL_sets_this_frame[5]++;
+   if (state) {
+     dglDepthMask(GL_TRUE);
+diff --git a/renderer/scout.cpp b/renderer/scout.cpp
+index 203417a..92ad2a6 100644
+--- a/renderer/scout.cpp
++++ b/renderer/scout.cpp
+@@ -17,6 +17,7 @@ FILE *scout_log_file() {
+   static FILE *f;
+   static bool tried;
+   if (!tried) {
++    ScoutHostScope hs;
+     tried = true;
+     const char *n = getenv("D3SCOUT_LOG");
+     if (n)
+@@ -53,7 +54,7 @@ static void *gl_map(unsigned, intptr_t, intptr_t len, unsigned) {
+   static char *buf;
+   static intptr_t cap;
+   if (len > cap) {
+-    buf = (char *)realloc(buf, len);
++    buf = (char *)scout_host_realloc(buf, len);
+     cap = len;
+   }
+   return buf;
+@@ -140,12 +141,31 @@ static int clip_plane(float (*in)[4], int n, float (*out)[4], const float *pl) {
+   return m;
+ }
+ 
++static unsigned poly_hash = 2166136261u;
++static int zwrite = 1;
++static int bound[2];
++void scout_set_zwrite(int on) { zwrite = on; }
++unsigned scout_poly_hash(bool reset) {
++  unsigned h = poly_hash;
++  if (reset)
++    poly_hash = 2166136261u;
++  return h;
++}
++static void hash_words(const void *p, size_t n) {
++  const unsigned *w = (const unsigned *)p;
++  for (size_t i = 0; i < n / 4; i++)
++    poly_hash = (poly_hash ^ w[i]) * 16777619u;
++}
++
+ // The engine sends polygons unclipped (the clipper in HardwareDraw.cpp is commented out), so the
+ // area on screen is found here: transform, clip to the view volume, project, shoelace.
+ void scout_poly(const void *verts, int stride, int nv, int textures, int alpha_type, int zbuf, float min_alpha) {
+   if (!scout_on() || nv < 3)
+     return;
+   double a = 0;
++  hash_words(verts, (size_t)stride * nv);
++  int st[6] = {nv, textures, alpha_type, zbuf, bound[0], textures == 2 ? bound[1] : 0};
++  hash_words(st, sizeof st);
+   if (nv <= 100) {
+     static float buf1[128][4], buf2[128][4];
+     float (*cur)[4] = buf1, (*oth)[4] = buf2;
+@@ -154,7 +174,7 @@ void scout_poly(const void *verts, int stride, int nv, int textures, int alpha_t
+       const float *p = (const float *)((const char *)verts + (size_t)i * stride);
+       if (passthru) {
+         cur[i][0] = p[0] / sw * 2 - 1;
+-        cur[i][1] = p[1] / sh * 2 - 1;
++        cur[i][1] = 1 - p[1] / sh * 2;
+         cur[i][2] = 0;
+         cur[i][3] = 1;
+       } else {
+@@ -163,6 +183,8 @@ void scout_poly(const void *verts, int stride, int nv, int textures, int alpha_t
+         mul(PR, e, cur[i]);
+       }
+     }
++    if (scout_pic_on())
++      scout_pic_poly(cur, verts, stride, nv, textures, alpha_type, !passthru && zbuf, zwrite);
+     // near (z >= -w), then left, right, bottom, top
+     static const float planes[5][4] = {{0, 0, 1, 1}, {1, 0, 0, 1}, {-1, 0, 0, 1}, {0, 1, 0, 1}, {0, -1, 0, 1}};
+     for (int k = 0; k < 5 && n >= 3; k++) {
+@@ -229,9 +251,14 @@ void scout_poly(const void *verts, int stride, int nv, int textures, int alpha_t
+     F.nozbuf_polys++;
+ }
+ 
++void scout_bind(int slot, int handle, int lightmap) {
++  bound[slot] = handle * 2 + lightmap;
++  scout_pic_bind(slot, handle, lightmap);
++}
+ void scout_tex(int handle, int lightmap, int w, int h) {
+   if (!scout_on())
+     return;
++  ScoutHostScope hs;
+   if (lightmap) {
+     if (F.lm.insert(handle).second)
+       F.lm_px += (long)w * h;
+@@ -260,6 +287,7 @@ void scout_upload(int lightmap, int w, int h) {
+ }
+ 
+ void scout_flip() {
++  ScoutHostScope hs;
+   FILE *f = slog();
+   if (!f)
+     return;
+@@ -275,7 +303,24 @@ void scout_flip() {
+   F = Frame();
+ }
+ 
++void scout_phase(const char *name) {
++  ScoutHostScope hs;
++  if (FILE *f = slog()) {
++    size_t c = scout_heap_cur(), p = scout_heap_peak(true);
++    fprintf(f, "P %s gframe %ld heap %zu peak %zu blocks %zu host %zu\n", name, game_frames, c, p, scout_heap_blocks(),
++            scout_heap_host());
++    fflush(f);
++  }
++  if (const char *d = getenv("D3SCOUT_HEAPDUMP")) {
++    char fn[300];
++    snprintf(fn, sizeof fn, "%s.%s", d, name);
++    scout_heap_dump(fn);
++  }
++}
++void (*scout_audio_hook)();
++
+ static void finish() {
++  ScoutHostScope hs;
+   FILE *f = slog();
+   if (f) {
+     fprintf(f, "# distinct textures bound in the run: %zu, %ld texels; lightmaps: %zu, %ld texels\n", all_tex.size(),
+@@ -297,6 +342,7 @@ static void finish() {
+ }
+ 
+ void scout_exit() {
++  scout_phase("exit");
+   finish();
+   fflush(nullptr);
+   _exit(0);
+@@ -321,6 +367,8 @@ void scout_game_frame(void (*frame)()) {
+   }
+   if (scout_tour_hook)
+     scout_tour_hook(game_frames);
++  if (scout_audio_hook)
++    scout_audio_hook();
+   timespec t0, t1;
+   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
+   if (game_frames >= a && game_frames < b)
+diff --git a/renderer/scout_heap.cpp b/renderer/scout_heap.cpp
+new file mode 100644
+index 0000000..5f26319
+--- /dev/null
++++ b/renderer/scout_heap.cpp
+@@ -0,0 +1,208 @@
++// Scout: the heap of the engine alone (tanmatsu-descent3). Not for a port.
++// malloc and friends defined here replace libc's for the program and its libraries. A block counts as
++// its usable size plus one size_t of header. Not counted: what SDL asks for itself, the desktop GL back
++// end's upload buffers (scout_host_malloc), and what the scout's own code asks for (ScoutHostScope).
++// D3SCOUT_HEAPDUMP=1 keeps the call stack of every live block, for scout_heap_dump().
++// Pattern from tanmatsu-grim scout/hook.cpp.
++#include "scout.h"
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <execinfo.h>
++#include <link.h>
++#include <malloc.h>
++
++extern "C" {
++void *__libc_malloc(size_t);
++void __libc_free(void *);
++void *__libc_calloc(size_t, size_t);
++void *__libc_realloc(void *, size_t);
++void *__libc_memalign(size_t, size_t);
++}
++static size_t g_cur, g_peak, g_blocks, g_host;
++static __thread int g_scope;
++ScoutHostScope::ScoutHostScope() { g_scope++; }
++ScoutHostScope::~ScoutHostScope() { g_scope--; }
++
++// Blocks that are not the engine's: a small open hash of addresses, so that a free finds them again.
++#define HS (1u << 20)
++static void *g_hostset[HS];
++static volatile int g_lock;
++static inline void lock() { while (__sync_lock_test_and_set(&g_lock, 1)) {} }
++static inline void unlock() { __sync_lock_release(&g_lock); }
++static inline uint32_t hh(void *p) { return (uint32_t)(((uintptr_t)p >> 3) * 2654435761u) >> 12; }
++static void hs_add(void *p) {
++  uint32_t i = hh(p);
++  while (g_hostset[i] && g_hostset[i] != (void *)1) i = (i + 1) & (HS - 1);
++  g_hostset[i] = p;
++}
++static bool hs_del(void *p) {
++  uint32_t i = hh(p);
++  for (; g_hostset[i]; i = (i + 1) & (HS - 1))
++    if (g_hostset[i] == p) {
++      g_hostset[i] = g_hostset[(i + 1) & (HS - 1)] ? (void *)1 : nullptr;
++      return true;
++    }
++  return false;
++}
++static struct { uintptr_t lo, hi; } g_map[32];
++static int g_maps = -1;
++static int phdr(struct dl_phdr_info *i, size_t, void *) {
++  if (!i->dlpi_name || (!strstr(i->dlpi_name, "libSDL") && !strstr(i->dlpi_name, "ld-linux") && !strstr(i->dlpi_name, "libdbus") &&
++                        !strstr(i->dlpi_name, "libudev") && !strstr(i->dlpi_name, "libgcc")))
++    return 0;
++  for (int k = 0; k < i->dlpi_phnum && g_maps < 32; k++)
++    if (i->dlpi_phdr[k].p_type == PT_LOAD && (i->dlpi_phdr[k].p_flags & PF_X)) {
++      g_map[g_maps].lo = i->dlpi_addr + i->dlpi_phdr[k].p_vaddr;
++      g_map[g_maps].hi = g_map[g_maps].lo + i->dlpi_phdr[k].p_memsz;
++      g_maps++;
++    }
++  return 0;
++}
++static bool from_host(void *ra) {
++  if (g_scope) return true;
++  if (g_maps < 0) { g_maps = 0; g_scope++; dl_iterate_phdr(phdr, nullptr); g_scope--; }
++  for (int k = 0; k < g_maps; k++)
++    if ((uintptr_t)ra >= g_map[k].lo && (uintptr_t)ra < g_map[k].hi) return true;
++  return false;
++}
++
++// live blocks by call stack
++#define HD_SLOTS (1u << 20)
++#define HD_STACKS (1u << 15)
++#define HD_DEPTH 9
++struct Blk { void *p; uint32_t size, stack; };
++struct Stk { void *ra[HD_DEPTH]; uint32_t used; };
++static Blk *g_blk;
++static Stk *g_stk;
++static int g_hd = -1;
++static __thread int g_busy;
++static uint32_t *g_peakbytes; // live bytes a stack at the last request
++static void hd_init() {
++  g_hd = 0;
++  if (!getenv("D3SCOUT_HEAPDUMP")) return;
++  g_busy++;
++  g_blk = (Blk *)__libc_calloc(HD_SLOTS, sizeof(Blk));
++  g_stk = (Stk *)__libc_calloc(HD_STACKS, sizeof(Stk));
++  void *w[4];
++  backtrace(w, 4);
++  g_busy--;
++  g_hd = 1;
++}
++static void hd_add(void *p, size_t n) {
++  if (g_hd < 0) hd_init();
++  if (g_hd != 1 || g_busy) return;
++  g_busy++;
++  void *bt[HD_DEPTH + 3] = {};
++  backtrace(bt, HD_DEPTH + 3);
++  uintptr_t h = 0;
++  for (int i = 3; i < HD_DEPTH + 3; i++) h = h * 1000003u ^ (uintptr_t)bt[i];
++  lock();
++  uint32_t s = (uint32_t)(h ^ (h >> 16)) % HD_STACKS;
++  for (;; s = (s + 1) % HD_STACKS) {
++    if (!g_stk[s].used) { memcpy(g_stk[s].ra, bt + 3, sizeof g_stk[s].ra); g_stk[s].used = 1; break; }
++    if (!memcmp(g_stk[s].ra, bt + 3, sizeof g_stk[s].ra)) break;
++  }
++  uint32_t b = hh(p) % HD_SLOTS;
++  while (g_blk[b].p && g_blk[b].p != (void *)1) b = (b + 1) % HD_SLOTS;
++  g_blk[b] = {p, (uint32_t)n, s};
++  unlock();
++  g_busy--;
++}
++static void hd_sub(void *p) {
++  if (g_hd != 1) return;
++  lock();
++  uint32_t b = hh(p) % HD_SLOTS;
++  for (; g_blk[b].p; b = (b + 1) % HD_SLOTS)
++    if (g_blk[b].p == p) { g_blk[b].p = g_blk[(b + 1) % HD_SLOTS].p ? (void *)1 : nullptr; break; }
++  unlock();
++}
++void scout_heap_dump(const char *file) {
++  if (g_hd != 1) return;
++  g_busy++;
++  ScoutHostScope hs;
++  uint64_t *bytes = (uint64_t *)__libc_calloc(HD_STACKS, 16);
++  for (uint32_t i = 0; i < HD_SLOTS; i++)
++    if (g_blk[i].p > (void *)1) { bytes[g_blk[i].stack * 2] += g_blk[i].size; bytes[g_blk[i].stack * 2 + 1]++; }
++  FILE *f = fopen(file, "w"), *m = fopen("/proc/self/maps", "r");
++  char line[256];
++  while (m && fgets(line, sizeof line, m))
++    if (strstr(line, "Descent3") || strstr(line, "libstdc")) { fprintf(f, "# %s", line); }
++  if (m) fclose(m);
++  for (uint32_t i = 0; i < HD_STACKS; i++)
++    if (bytes[i * 2]) {
++      fprintf(f, "%llu %llu", (unsigned long long)bytes[i * 2], (unsigned long long)bytes[i * 2 + 1]);
++      for (int k = 0; k < HD_DEPTH; k++) fprintf(f, " %p", g_stk[i].ra[k]);
++      fprintf(f, "\n");
++    }
++  fclose(f);
++  __libc_free(bytes);
++  g_busy--;
++}
++// D3SCOUT_PEAKDUMP=<bytes>:<file>: dump once, the first time the heap passes <bytes>.
++static size_t g_pd;
++static char g_pdf[256];
++static void add(void *p, void *ra) {
++  if (!p) return;
++  size_t n = malloc_usable_size(p) + sizeof(size_t);
++  if (from_host(ra)) {
++    lock(); hs_add(p); g_host += n; unlock();
++    return;
++  }
++  hd_add(p, n);
++  size_t c = __atomic_add_fetch(&g_cur, n, __ATOMIC_RELAXED);
++  __atomic_add_fetch(&g_blocks, 1, __ATOMIC_RELAXED);
++  if (c > g_peak) g_peak = c;
++  if (g_pd && c > g_pd) { g_pd = 0; scout_heap_dump(g_pdf); }
++}
++static void sub(void *p) {
++  if (!p) return;
++  size_t n = malloc_usable_size(p) + sizeof(size_t);
++  lock();
++  bool h = hs_del(p);
++  if (h) g_host -= n;
++  unlock();
++  if (h) return;
++  hd_sub(p);
++  __atomic_sub_fetch(&g_cur, n, __ATOMIC_RELAXED);
++  __atomic_sub_fetch(&g_blocks, 1, __ATOMIC_RELAXED);
++}
++static __attribute__((constructor)) void pd_init() {
++  if (const char *e = getenv("D3SCOUT_PEAKDUMP")) {
++    unsigned long v = 0;
++    if (sscanf(e, "%lu:%255s", &v, g_pdf) == 2) g_pd = v;
++  }
++}
++size_t scout_heap_cur() { return g_cur; }
++size_t scout_heap_blocks() { return g_blocks; }
++size_t scout_heap_host() { return g_host; }
++size_t scout_heap_peak(bool reset) {
++  size_t p = g_peak;
++  if (reset) g_peak = g_cur;
++  return p;
++}
++#define RA __builtin_return_address(0)
++void *scout_host_malloc(size_t n) { ScoutHostScope s; return malloc(n); }
++void *scout_host_realloc(void *p, size_t n) { ScoutHostScope s; return realloc(p, n); }
++extern "C" {
++void *malloc(size_t n) { void *p = __libc_malloc(n); add(p, RA); return p; }
++void free(void *p) { sub(p); __libc_free(p); }
++void *calloc(size_t a, size_t b) { void *p = __libc_calloc(a, b); add(p, RA); return p; }
++void *realloc(void *o, size_t n) {
++  sub(o);
++  void *p = __libc_realloc(o, n);
++  if (p) add(p, RA);
++  else if (n) add(o, RA);
++  return p;
++}
++void *memalign(size_t a, size_t n) { void *p = __libc_memalign(a, n); add(p, RA); return p; }
++void *aligned_alloc(size_t a, size_t n) { void *p = __libc_memalign(a, n); add(p, RA); return p; }
++int posix_memalign(void **r, size_t a, size_t n) {
++  void *p = __libc_memalign(a, n);
++  if (!p) return 12;
++  add(p, RA);
++  *r = p;
++  return 0;
++}
++}
+diff --git a/renderer/scout_pic.cpp b/renderer/scout_pic.cpp
+new file mode 100644
+index 0000000..87f39d6
+--- /dev/null
++++ b/renderer/scout_pic.cpp
+@@ -0,0 +1,147 @@
++// Scout: a small software rasteriser that draws the polygons the engine hands to the GPU, so that a
++// headless run gives pictures that can be compared before and after a change. Not a port's renderer:
++// no speed work. 400x240, float depth, nearest texel, perspective-correct, texture times lightmap,
++// the blend modes of rend_SetAlphaType. No fog, no lines and points, no mip levels.
++#include "scout.h"
++#include <cstdint>
++#include "bitmap.h"
++#include "lightmap.h"
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++
++#define W 400
++#define H 240
++static float zb[W * H];
++static uint8_t px[W * H][3];
++static bool want;
++static int bh[2], bt[2];
++void scout_pic_begin() {
++  want = true;
++  memset(px, 0, sizeof px);
++  scout_pic_clearz();
++}
++bool scout_pic_on() { return want; }
++void scout_pic_clearz() {
++  for (float &z : zb) z = -1;
++}
++void scout_pic_bind(int slot, int handle, int lightmap) { bh[slot] = handle; bt[slot] = lightmap; }
++
++struct Vtx { float x, y, w, r, g, b, a, u, v, u2, v2; }; // clip space x, y, w; then attributes
++#define NA 8
++static void texel(int h, int lm, float u, float v, float *o, bool clamp) {
++  int w, hh, stride;
++  const uint16_t *d;
++  int fmt = BITMAP_FORMAT_1555;
++  if (lm) {
++    w = hh = GameLightmaps[h].square_res;
++    stride = lm_w(h);
++    d = lm_data(h);
++  } else {
++    w = stride = bm_w(h, 0);
++    hh = bm_h(h, 0);
++    d = bm_data(h, 0);
++    fmt = bm_format(h);
++  }
++  int x = (int)floorf(u * w), y = (int)floorf(v * hh);
++  if (clamp || lm) {
++    x = x < 0 ? 0 : x >= w ? w - 1 : x;
++    y = y < 0 ? 0 : y >= hh ? hh - 1 : y;
++  } else {
++    x = ((x % w) + w) % w;
++    y = ((y % hh) + hh) % hh;
++  }
++  if (lm) {
++    if (x >= lm_w(h)) x = lm_w(h) - 1;
++    if (y >= lm_h(h)) y = lm_h(h) - 1;
++  }
++  uint16_t p = d ? d[y * stride + x] : 0;
++  if (fmt == BITMAP_FORMAT_4444) {
++    o[0] = ((p >> 8) & 15) / 15.f; o[1] = ((p >> 4) & 15) / 15.f; o[2] = (p & 15) / 15.f; o[3] = (p >> 12) / 15.f;
++  } else {
++    o[0] = ((p >> 10) & 31) / 31.f; o[1] = ((p >> 5) & 31) / 31.f; o[2] = (p & 31) / 31.f; o[3] = (p & 0x8000) ? 1 : 0;
++    if (!(p & 0x8000)) o[0] = o[1] = o[2] = 0;
++  }
++}
++static void tri(const Vtx *a, const Vtx *b, const Vtx *c, int ntex, int at, bool ztest, bool zwrite, float bias) {
++  const Vtx *v[3] = {a, b, c};
++  float sx[3], sy[3], iw[3];
++  for (int i = 0; i < 3; i++) {
++    iw[i] = 1 / v[i]->w;
++    sx[i] = (v[i]->x * iw[i] * .5f + .5f) * W;
++    sy[i] = (.5f - v[i]->y * iw[i] * .5f) * H;
++  }
++  float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
++  if (fabsf(area) < 1e-6f) return;
++  float ia = 1 / area;
++  int x0 = (int)floorf(fminf(sx[0], fminf(sx[1], sx[2]))), x1 = (int)ceilf(fmaxf(sx[0], fmaxf(sx[1], sx[2])));
++  int y0 = (int)floorf(fminf(sy[0], fminf(sy[1], sy[2]))), y1 = (int)ceilf(fmaxf(sy[0], fmaxf(sy[1], sy[2])));
++  if (x0 < 0) x0 = 0;
++  if (y0 < 0) y0 = 0;
++  if (x1 > W) x1 = W;
++  if (y1 > H) y1 = H;
++  for (int y = y0; y < y1; y++)
++    for (int x = x0; x < x1; x++) {
++      float X = x + .5f, Y = y + .5f;
++      float l1 = ((X - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (Y - sy[0])) * ia;
++      float l2 = ((sx[1] - sx[0]) * (Y - sy[0]) - (X - sx[0]) * (sy[1] - sy[0])) * ia;
++      float l0 = 1 - l1 - l2;
++      // top-left style tie rule: a pixel on a shared edge belongs to one side by the sign of area
++      if (l0 < 0 || l1 < 0 || l2 < 0) continue;
++      float q = l0 * iw[0] + l1 * iw[1] + l2 * iw[2];
++      float *z = &zb[y * W + x];
++      if (ztest && q * (1 + bias) < *z) continue;
++      float k0 = l0 * iw[0] / q, k1 = l1 * iw[1] / q, k2 = l2 * iw[2] / q;
++      float at8[NA];
++      for (int i = 0; i < NA; i++) at8[i] = k0 * (&a->r)[i] + k1 * (&b->r)[i] + k2 * (&c->r)[i];
++      float s[4] = {at8[0], at8[1], at8[2], at8[3]}, t[4];
++      if (ntex >= 1) { texel(bh[0], bt[0], at8[4], at8[5], t, false); for (int i = 0; i < 4; i++) s[i] *= t[i]; }
++      if (ntex == 2) { texel(bh[1], 1, at8[6], at8[7], t, true); for (int i = 0; i < 4; i++) s[i] *= t[i]; }
++      if (s[3] <= 0) continue; // the engine enables the alpha test at 0
++      uint8_t *o = px[y * W + x];
++      for (int i = 0; i < 3; i++) {
++        float d = o[i] / 255.f, r;
++        if (at == 0 || at == 2) r = s[i];
++        else if (at == 8) r = s[i] * d;
++        else if (at == 9 || at == 12 || at == 13 || at == 14 || at == 33) r = s[i] * s[3] + d;
++        else r = s[i] * s[3] + d * (1 - s[3]);
++        o[i] = (uint8_t)(fminf(1, fmaxf(0, r)) * 255 + .5f);
++      }
++      if (ztest && zwrite) *z = q;
++    }
++}
++// clip: n vertices already in clip space (x, y, z, w)
++void scout_pic_poly(const float (*clip)[4], const void *verts, int stride, int nv, int ntex, int at, int ztest, int zwrite) {
++  static Vtx in[128], out[128];
++  if (nv > 60) return;
++  float n = 1e-3f;
++  int m = 0;
++  for (int i = 0; i < nv; i++) {
++    const float *f = (const float *)((const char *)verts + (size_t)i * stride); // pos3 color4 uv0(4) [uv1(4)]
++    in[i] = {clip[i][0], clip[i][1], clip[i][3], f[3], f[4], f[5], f[6], f[7], f[8], ntex == 2 ? f[11] : 0, ntex == 2 ? f[12] : 0};
++  }
++  for (int i = 0; i < nv; i++) {
++    const Vtx &a = in[i], &b = in[(i + 1) % nv];
++    if (a.w >= n) out[m++] = a;
++    if ((a.w >= n) != (b.w >= n)) {
++      float t = (n - a.w) / (b.w - a.w);
++      for (int k = 0; k < 11; k++) (&out[m].x)[k] = (&a.x)[k] + t * ((&b.x)[k] - (&a.x)[k]);
++      m++;
++    }
++  }
++  for (int i = 1; i + 1 < m; i++) tri(&out[0], &out[i], &out[i + 1], ntex, at, ztest, zwrite, 2e-3f);
++}
++unsigned scout_pic_end(const char *file) {
++  want = false;
++  if (file) {
++    ScoutHostScope hs;
++    if (FILE *f = fopen(file, "wb")) {
++      fprintf(f, "P6\n%d %d\n255\n", W, H);
++      fwrite(px, 1, sizeof px, f);
++      fclose(f);
++    }
++  }
++  unsigned h = 2166136261u;
++  for (size_t i = 0; i < sizeof px; i++) h = (h ^ ((uint8_t *)px)[i]) * 16777619u;
++  return h;
++}
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index 1b92113..b6f6fb0 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -29,6 +29,7 @@
+ #include "ssl_lib.h"
+ #include "application.h"
+ #include "sdlsound.h"
++#include "scout.h"
+ #include "mixer.h"
+ #include "ddio.h"
+ #include "args.h"
+@@ -96,7 +97,15 @@ int lnxsound::InitSoundLib(char mixer_type, oeApplication *sos, uint8_t max_soun
+   spec.format = SOUNDLIB_SAMPLE_SIZE == 8 ? SDL_AUDIO_U8 : SDL_AUDIO_S16;
+   spec.channels = SOUNDLIB_CHANNELS;
+ 
+-  this->sound_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, StreamAudio, &m_mixer); 
++  this->sound_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, scout_on() ? nullptr : StreamAudio, &m_mixer);
++  if (scout_on()) { // the mixer runs in the game thread, one frame at a time, so that two runs are the same
++    static software_mixer *mx;
++    mx = &m_mixer;
++    scout_audio_hook = [] {
++      static char buf[SOUNDLIB_SAMPLE_RATE * 16 / 1000 * SOUNDLIB_CHANNELS * 2];
++      mx->StreamMixer(buf, sizeof buf);
++    };
++  }
+   this->sound_device = SDL_GetAudioStreamDevice(sound_stream);
+   if (sound_device == 0) {
+     strcpy(m_error_text, SDL_GetError());

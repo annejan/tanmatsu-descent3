@@ -1,0 +1,4 @@
+# MB (10^6), heap of the engine + static data, highest value in each step; tools/check.sh
+tag	static	L1play	L1load	L1save	L1restore	L4play	L4change	L8play	L8load	L8restore
+base	12.11	71.61	76.68	72.03	79.37	102.16	118.55	100.10	115.21	116.87
+base2	12.11	71.49	76.68	72.03	79.37	102.16	118.54	100.09	115.21	116.87
