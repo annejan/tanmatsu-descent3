@@ -36,7 +36,9 @@ int getsockname(int, struct sockaddr*, socklen_t*); int shutdown(int, int);
 int poll(struct pollfd*, unsigned, int);
 int getaddrinfo(const char*, const char*, const struct addrinfo*, struct addrinfo**); void freeaddrinfo(struct addrinfo*);
 int inet_pton(int, const char*, void*); const char* inet_ntop(int, const void*, char*, socklen_t);
+#ifndef htons
 uint16_t htons(uint16_t); uint16_t ntohs(uint16_t); uint32_t htonl(uint32_t); uint32_t ntohl(uint32_t);
+#endif
 #define SHUT_RDWR 2
 #define SHUT_WR 1
 #define SHUT_RD 0

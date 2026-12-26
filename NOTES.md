@@ -1,7 +1,40 @@
 # Notes: Descent 3 on the Tanmatsu
 
-State on 2026-12-26: two scouts, both on the PC only. No port layer exists. `SCOUT.md` has the numbers; its section
-"Second scout" replaces the first verdict on memory.
+State on 2026-12-26: two scouts on the PC (`SCOUT.md`), and a badge build of the engine without a picture, for
+levels 1 and 8. It compiles and links; it has not run on a badge.
+
+## The engine test on the badge (branch `badge-null`)
+
+The question: how long does a game frame take without a renderer? Stop rule: level 8 under about 80 ms a frame, or a
+profile that shows a way there.
+
+- App: `components/descent3/port/app` (loader, heartbeat, time limit, unpacker), 0.77 MB. Engine: `d3.plg`, 2.3 MB of
+  code and data, 7.46 MB in PSRAM with its .bss, in an area of 7.6 MB (`D3_PLUGIN_AREA_KB`). App and plugin belong
+  together: copy both after every build.
+- `host/build.sh` makes the same engine as a 32-bit PC program, `build-host/d3host`. `host/run.sh <folder>` runs it on a
+  card folder. Its state hashes are equal to those of the scout build in all 868 frames of level 1 and 934 of level 8.
+- `tools/slot.sh` makes `work/slot`: `levels.tgz` (18.2 MB, 65 MB unpacked), `d3.plg`, four `d3run-*.txt`,
+  `autotest.txt` (time limit in seconds), and `pc/` with the PC's frames. `-k` keeps `levels.tgz`.
+- `d3run.txt`: lines with a minus sign are game arguments, `NAME=value` goes to the environment, `$D` is the folder.
+  `D3_STEP_MS` is the fixed game step; 0 takes the real clock. `D3_PROFILE=0-wait-60` profiles the tour.
+  `STACK_INTERNAL_KB=100` asks for the engine's stack in internal RAM.
+- Sounds in `levels.tgz` are zeros of the right length, and textures only of the two levels. It is not a game folder.
+
+Slot, with `B=/home/annejan/Projects/tanmatsu-homm2/badgelink/tools/badgelink.sh` and
+`S=/home/annejan/Projects/tanmatsu-descent3/work/slot` (the tanmatsu MCP tools do the same):
+
+1. `$B appfs upload com.annejan.descent3 "Descent 3 engine test" 1 /home/annejan/Projects/tanmatsu-descent3/build/tanmatsu/application.bin`
+2. `$B fs mkdir /sd/descent3`, then `$B fs upload /sd/descent3/<file> $S/<file>` for `levels.tgz`, `d3.plg` and
+   `autotest.txt`, and `$S/d3run-1.txt` as `/sd/descent3/d3run.txt`.
+3. `$B start com.annejan.descent3`. It unpacks once, plays level 1 and goes back to the launcher by itself.
+4. Fetch `d3-log.txt` and `frames.txt` from `/sd/descent3`: the next run writes over `frames.txt`.
+5. The same with `d3run-8.txt`, then with `d3run-8-profile.txt` (fetch `d3-profile.bin` too). Optional:
+   `d3run-8-stack.txt`, if the internal RAM in the log has 100 kB in one block.
+6. Read: `tools/badgerate.py <badge frames.txt> work/slot/pc/frames-8.txt` and
+   `python3 port-kit/tools/profile_report.py d3-profile.bin build/tanmatsu/d3.plg.elf`.
+7. After the tests delete `/sd/descent3` and the app.
+
+A run after a crash only writes the crash record to `d3-log.txt` and goes back to the launcher. Start it once more.
 
 ## Decisions for a port, if one starts
 
@@ -35,3 +68,10 @@ State on 2026-12-26: two scouts, both on the PC only. No port layer exists. `SCO
 - A program and its script modules must come from the same build in a comparison: with modules of another build this engine starts, plays and reports fewer instructions and less memory. The run script must fail on "Unable to load module". Source: tools/run32.sh. Badge: no. Belongs: diagnostics.md.
 - An engine with its own signal handler can leave a crash with exit code 0. A check script must look for the last line of the plan, not for the code. Source: tools/run32.sh. Badge: no. Belongs: diagnostics.md.
 - When data is paged, search for every `&table[i]` in the engine, also in the module that owns the table: each one is a pointer to data that may be gone. Three crashes of this kind passed the check on three levels and showed on others, so run all levels. Source: tools/all.sh, results/campaign.tsv. Badge: no. Belongs: storage-memory.md.
+- An app that is linked with `--wrap=exit` for its plugin loses `__wrap_exit` when no code of the app itself calls exit(): the linker drops it, and the plugin then gets the C library's exit(). Add `-Wl,--undefined=__wrap_exit`, and look in the plugin's disassembly for calls to `<exit>`. Source: components/descent3/CMakeLists.txt. Badge: no. Belongs: scaffold/build.md.
+- `errno` is thread-local in the app, so a separately linked plugin cannot name it, and every C++ file that reads it has a weak reference `_ZTH5errno` that must not become `--undefined`. Force-include a header that makes `errno` a call to the app. Source: components/descent3/port/plugin/d3_prefix.h, plugin/plugin_externs.py. Badge: no. Belongs: scaffold/build.md.
+- Search an engine for tmpfile() before its first badge run: ESP-IDF has the function but no folder for it. Source: upstream lib/packedblock.h. Badge: no. Belongs: storage-memory.md.
+- Descent 3 reads its data a byte at a time: 12.4 million reads in the load of level 1. Four aligned 16 kB buffers in the engine's own file layer, with read() below them, make 16,000 to 27,000 card reads of it. Source: upstream cfile/cfile.cpp. Badge: no. Belongs: storage-memory.md.
+- A card folder for a speed test can be small: record how far each file in the libraries is read (`D3_FILES`), cut each after that byte, write zeros for sound samples and pack it. 194 to 203 MB opened by the two levels became 65 MB, 18.2 MB packed, with equal state hashes. Record a run that pages in everything the level names as well, or another route through the level finds cut files. Source: tools/cardfolder.py, tools/slot.sh. Badge: no. Belongs: storage-memory.md.
+- A 32-bit PC program from the badge's own source list, null renderer and settings file finds most errors before the first upload, and its state hashes prove that the badge edits changed nothing. Source: host/. Badge: no. Belongs: diagnostics.md.
+- Without `perf` a sampler is short: a perf event that signals every million user instructions, frame pointers, and `addr2line`. Descent 3's level 8 spends 65% in object movement (41% in ray tests), 21% in the picture's front end. Source: host/host_main.cpp, tools/hostprofile.py. Badge: no. Belongs: diagnostics.md.

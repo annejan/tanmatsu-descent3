@@ -7,6 +7,10 @@ costs 3.6 times the instructions of level 1, an estimate of 105 to 232 ms on the
 
 MB is 10^6 bytes. **Measured** = counted in a run on the PC in 32 bits. **Estimate** = worked out from other figures.
 
+
+2026-12-26, after the second scout: the engine with a null renderer exists as a badge build, to measure the speed
+that the scouts could only estimate. It has not run yet. See `NOTES.md`, "The engine test on the badge".
+
 ## The budget
 
 | Item | MB | From |

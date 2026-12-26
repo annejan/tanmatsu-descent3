@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The badge's engine as a 32-bit PC program (host/run.sh):
+#   cmake -G Ninja -S host -B build-host && ninja -C build-host -j2
+cmake_minimum_required(VERSION 3.16)
+project(d3host C CXX)
+set(D3_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
+include(${D3_ROOT}/components/descent3/engine.cmake)
+add_executable(d3host host_main.cpp ${D3_SOURCES})
+target_include_directories(d3host PRIVATE ${D3_INCLUDES})
+target_compile_definitions(d3host PRIVATE ${D3_DEFINES} _FILE_OFFSET_BITS=64)
+set(arch -m32 -msse2 -mfpmath=sse -march=x86-64 -mtune=generic)
+target_compile_options(d3host PRIVATE ${arch} -O2 -g1 -w -fno-omit-frame-pointer -no-pie -fno-pie ${D3_OPTIONS} -ffunction-sections -fdata-sections)
+target_link_options(d3host PRIVATE ${arch} -no-pie -Wl,--gc-sections -Wl,--wrap=malloc)

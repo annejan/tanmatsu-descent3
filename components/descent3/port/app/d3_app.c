@@ -1,0 +1,293 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The engine's task on the badge, the services it asks for (d3_host.h), a
+// heartbeat, and the way back to the launcher. From tanmatsu-rct's rct_app.c.
+
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "bsp/device.h"
+#include "d3_host.h"
+#include "d3_tanmatsu.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/task.h"
+#include "tpk_crashlog.h"
+#include "tpk_profiler.h"
+#include "tpk_sdlog.h"
+#include "unpack.h"
+
+static const char TAG[] = "d3";
+
+// The PC build used 76 KB, while a level loads.
+#define STACK_PSRAM     (256 * 1024)
+#define DEFAULT_LIMIT_S 420
+#define QUIT_TIMEOUT_US 10000000
+
+static TaskHandle_t       game_task;
+static bool               stack_internal, profiling;
+static esp_timer_handle_t guard;
+
+// ---- What the engine asks for ----
+const char* d3_host_dir(void) {
+    return D3_GAME_DIR;
+}
+int* d3_errno(void) {
+    return &errno;
+}
+int64_t d3_host_us(void) {
+    return esp_timer_get_time();
+}
+void d3_host_sleep_ms(int ms) {
+    vTaskDelay(pdMS_TO_TICKS(ms));
+}
+void d3_host_log(const char* line) {
+    // The log on the card cuts a line at 256 characters
+    size_t n = strlen(line);
+    while (n > 200) {
+        size_t k = 200;
+        while (k > 100 && line[k] != ' ') {
+            k--;
+        }
+        ESP_LOGI(TAG, "%.*s", (int)k, line);
+        line += k;
+        n -= k;
+    }
+    ESP_LOGI(TAG, "%s", line);
+}
+void d3_host_log_sync(void) {
+    tpk_sdlog_sync();
+}
+void d3_host_progress(void) {
+    tpk_crashlog_progress();
+}
+void d3_host_memory(d3_host_memory_t* m) {
+    m->psram_free      = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    m->psram_lowest    = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+    m->psram_block     = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    m->internal_free   = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    m->internal_lowest = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    m->internal_block  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    m->stack_left      = game_task != NULL ? uxTaskGetStackHighWaterMark(game_task) : 0;
+}
+void d3_host_profile(bool on) {
+    if (on) {
+        ESP_LOGI(TAG, "Profiler on");
+        profiling = true;
+        tpk_profiler_start(game_task, 0);
+    } else if (profiling) {
+        profiling = false;
+        tpk_profiler_stop(D3_GAME_DIR "/d3-profile.bin");
+        ESP_LOGI(TAG, "Profile saved: d3-profile.bin");
+    }
+}
+void d3_host_io(char mark) {
+    tpk_profiler_io = mark == 'O'   ? TPK_PROFILER_IO_OPEN
+                      : mark == 'S' ? TPK_PROFILER_IO_SEEK
+                      : mark == 'R' ? TPK_PROFILER_IO_READ
+                                    : TPK_PROFILER_IO_NONE;
+}
+void d3_host_status(const char* line) {
+    d3_screen_show(line, "Goes back to the launcher by itself");
+    d3_screen_end();
+}
+void d3_host_exit(int code) {
+    ESP_LOGI(TAG, "The engine ended with %d", code);
+    d3_tanmatsu_quit();
+    for (;;) {
+    }
+}
+
+// The engine counts on blocks that are zero (a robot's script reads a field
+// that it never set): every malloc() is a calloc() here, operator new too.
+void* __real_malloc(size_t size);
+void* __wrap_malloc(size_t size) {
+    return calloc(1, size ? size : 1);
+}
+
+static void alloc_failed(size_t size, uint32_t caps, const char* function) {
+    ESP_LOGE(TAG, "No memory for %u bytes (caps 0x%x, %s): PSRAM %u free (block %u), internal %u", (unsigned)size,
+             (unsigned)caps, function, (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+}
+
+// Every 10 s, also while a level loads or when the engine hangs.
+static void heartbeat_task(void* arg) {
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(10000));
+        d3_host_memory_t m;
+        d3_host_memory(&m);
+        ESP_LOGI(TAG, "alive: PSRAM %u free (lowest %u, block %u), internal %u free (lowest %u, block %u), stack left %u (%s)",
+                 (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.psram_block, (unsigned)m.internal_free,
+                 (unsigned)m.internal_lowest, (unsigned)m.internal_block, (unsigned)m.stack_left,
+                 stack_internal ? "internal RAM" : "PSRAM");
+        tpk_sdlog_sync();
+    }
+}
+
+static void fatal(const char* message) {
+    ESP_LOGE(TAG, "%s", message);
+    tpk_sdlog_flush();
+    d3_screen_show(message, "Goes back to the launcher in 10 s");
+    vTaskDelay(pdMS_TO_TICKS(10000));
+    d3_tanmatsu_quit();
+}
+
+static void unpack_progress(const char* name, unsigned percent) {
+    tpk_crashlog_progress();
+    d3_screen_progress("Unpacking the game files...", name, percent);
+}
+
+static void game_main(void* arg) {
+    (void)arg;
+    game_task = xTaskGetCurrentTaskHandle();
+    mkdir(D3_GAME_DIR "/tmp", 0777);
+    mkdir(D3_GAME_DIR "/user", 0777);
+    // The card folder comes as one .tgz (tools/cardfolder.py)
+    const int64_t t0       = esp_timer_get_time();
+    const int     unpacked = d3_unpack_archives(D3_GAME_DIR, unpack_progress);
+    if (unpacked < 0) {
+        fatal(d3_unpack_error());
+    }
+    if (unpacked > 0) {
+        ESP_LOGI(TAG, "Unpacked %d archives in %d s", unpacked, (int)((esp_timer_get_time() - t0) / 1000000));
+    }
+    static char error[320];
+    if (!d3_plugin_load(D3_PLUGIN, error, sizeof(error))) {
+        fatal(error);
+    }
+    d3_screen_show("Loading the level: this takes a minute or more", "Goes back to the launcher by itself");
+    d3_screen_end();
+    d3_host_memory_t m;
+    d3_host_memory(&m);
+    ESP_LOGI(TAG, "Starting the engine: PSRAM %u free (block %u), internal %u free (block %u)", (unsigned)m.psram_free,
+             (unsigned)m.psram_block, (unsigned)m.internal_free, (unsigned)m.internal_block);
+    tpk_sdlog_flush();
+    d3_host_exit(d3_plugin_run());
+}
+
+// STACK_INTERNAL_KB=<n> in d3run.txt: the engine's stack in internal RAM.
+static unsigned internal_stack_kb(void) {
+    FILE* f = fopen(D3_GAME_DIR "/d3run.txt", "r");
+    char  line[256];
+    int   kb = 0;
+    while (f != NULL && fgets(line, sizeof(line), f) != NULL) {
+        sscanf(line, "STACK_INTERNAL_KB=%d", &kb);
+    }
+    if (f != NULL) {
+        fclose(f);
+    }
+    return kb > 0 && kb < 300 ? (unsigned)kb : 0;
+}
+
+void d3_tanmatsu_start(void) {
+    heap_caps_register_failed_alloc_callback(alloc_failed);
+    xTaskCreatePinnedToCore(heartbeat_task, "d3-heartbeat", 5120, NULL, 2, NULL, 1);
+    tpk_crashlog_watch();
+    const unsigned kb = internal_stack_kb();
+    if (kb && xTaskCreatePinnedToCoreWithCaps(game_main, "d3-game", kb * 1024, NULL, 5, NULL, 0,
+                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) == pdPASS) {
+        stack_internal = true;
+        return;
+    }
+    if (kb) {
+        ESP_LOGW(TAG, "No %u KB of internal RAM for the stack: PSRAM", kb);
+    }
+    if (xTaskCreatePinnedToCoreWithCaps(game_main, "d3-game", STACK_PSRAM, NULL, 5, NULL, 0,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        fatal("No memory for the engine's task.");
+    }
+}
+
+// ---- The end ----
+static void restart_now(void* arg) {
+    (void)arg;
+    bsp_device_restart_to_launcher();
+}
+
+void d3_tanmatsu_quit(void) {
+    static atomic_flag quitting = ATOMIC_FLAG_INIT;
+    if (atomic_flag_test_and_set(&quitting)) {
+        for (;;) {
+            vTaskDelay(portMAX_DELAY);
+        }
+    }
+    tpk_crashlog_pause(true);
+    ESP_LOGI(TAG, "Quitting to the launcher");
+    // When a step below hangs, the badge still goes back.
+    const esp_timer_create_args_t args  = {.callback = restart_now, .name = "d3-quit"};
+    esp_timer_handle_t            timer = NULL;
+    if (esp_timer_create(&args, &timer) == ESP_OK) {
+        esp_timer_start_once(timer, QUIT_TIMEOUT_US);
+    }
+    tpk_sdlog_flush();
+    d3_host_profile(false);
+    if (game_task != NULL && game_task != xTaskGetCurrentTaskHandle()) {
+        vTaskSuspend(game_task);
+    }
+    tpk_sdlog_flush();
+    tpk_sdlog_stop();
+    bsp_device_restart_to_launcher();
+    for (;;) {
+        vTaskDelay(portMAX_DELAY);
+    }
+}
+
+void __wrap_exit(int status) {
+    ESP_LOGI(TAG, "exit(%d)", status);
+    d3_tanmatsu_quit();
+    for (;;) {
+    }
+}
+
+// ---- The time limit ----
+static void limit_task(void* arg) {
+    (void)arg;
+    ESP_LOGW(TAG, "The time limit");
+    d3_tanmatsu_quit();
+}
+static void limit_reached(void* arg) {
+    (void)arg;
+    if (xTaskCreatePinnedToCore(limit_task, "d3-limit", 6144, NULL, 7, NULL, 1) != pdPASS) {
+        bsp_device_restart_to_launcher();
+    }
+}
+
+void d3_autotest_guard(void) {
+    const esp_timer_create_args_t args = {.callback = restart_now, .name = "d3-guard"};
+    if (esp_timer_create(&args, &guard) == ESP_OK) {
+        esp_timer_start_once(guard, (uint64_t)(DEFAULT_LIMIT_S + 30) * 1000000);
+    }
+}
+
+void d3_autotest_load(void) {
+    int   seconds = DEFAULT_LIMIT_S;
+    FILE* f       = fopen(D3_GAME_DIR "/autotest.txt", "r");
+    if (f != NULL) {
+        int n = 0;
+        if (fscanf(f, "%d", &n) == 1 && n >= 30 && n <= 1800) {
+            seconds = n;
+        }
+        fclose(f);
+    }
+    ESP_LOGI(TAG, "Time limit %d s", seconds);
+    if (guard != NULL) {
+        esp_timer_stop(guard);
+        esp_timer_start_once(guard, (uint64_t)(seconds + 30) * 1000000);
+    }
+    const esp_timer_create_args_t args  = {.callback = limit_reached, .name = "d3-limit"};
+    esp_timer_handle_t            limit = NULL;
+    if (esp_timer_create(&args, &limit) == ESP_OK) {
+        esp_timer_start_once(limit, (uint64_t)seconds * 1000000);
+    }
+}

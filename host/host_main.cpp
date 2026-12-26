@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The badge's engine as a 32-bit PC program: the same sources, with this in
+// place of the app. host/run.sh runs it on a card folder.
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <new>
+#include <fcntl.h>
+#include <linux/perf_event.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+#include "d3_host.h"
+
+static const char *dir;
+static timespec start;
+static char *stack_low;
+
+extern "C" {
+const char *d3_host_dir(void) { return dir; }
+int64_t d3_host_us(void) {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (t.tv_sec - start.tv_sec) * 1000000ll + (t.tv_nsec - start.tv_nsec) / 1000;
+}
+void d3_host_sleep_ms(int ms) { usleep(ms * 1000); }
+void d3_host_log(const char *line) { printf("%9.3f %s\n", d3_host_us() / 1e6, line); }
+void d3_host_log_sync(void) { fflush(stdout); }
+// What the heap holds, for the memory lines of the log: "PSRAM free" is what would be left of HEAP_ROOM, the
+// badge's 32 MB less the plugin's area, the engine's stack, the frame buffer and the app's own static data.
+#include <malloc.h>
+#define HEAP_ROOM (23600u * 1024)
+static unsigned heap_most;
+static unsigned heap_now() {
+  const struct mallinfo2 m = mallinfo2();
+  const unsigned n = m.uordblks + m.hblkhd;
+  if (n > heap_most)
+    heap_most = n;
+  return n;
+}
+void d3_host_progress(void) { heap_now(); }
+// D3_PROFILE in d3run.txt works here too: one sample every million instructions, <folder>/samples.txt has
+// the return addresses' chain by frame pointer. tools/hostprofile.py names them.
+static int prof_fd = -1;
+static uint32_t *prof_mem;
+static volatile unsigned prof_n;
+#define PROF_MAX (1u << 20)
+static void prof_hit(int, siginfo_t *, void *c) {
+  ucontext_t *u = (ucontext_t *)c;
+  uint32_t *bp = (uint32_t *)u->uc_mcontext.gregs[REG_EBP], *sp = (uint32_t *)u->uc_mcontext.gregs[REG_ESP];
+  if (prof_n + 20 < PROF_MAX) {
+    prof_mem[prof_n++] = u->uc_mcontext.gregs[REG_EIP];
+    for (int i = 0; i < 16 && bp > sp && bp < sp + 60000; i++) {
+      prof_mem[prof_n++] = bp[1];
+      if ((uint32_t *)bp[0] <= bp)
+        break;
+      bp = (uint32_t *)bp[0];
+    }
+    prof_mem[prof_n++] = 0;
+  }
+  ioctl(prof_fd, PERF_EVENT_IOC_REFRESH, 1);
+}
+void d3_host_profile(bool on) {
+  if (on) {
+    prof_mem = (uint32_t *)calloc(PROF_MAX, 4);
+    perf_event_attr a{};
+    a.size = sizeof a;
+    a.type = PERF_TYPE_HARDWARE;
+    a.config = PERF_COUNT_HW_INSTRUCTIONS;
+    a.sample_period = 1000003;
+    a.exclude_kernel = a.exclude_hv = a.disabled = 1;
+    a.wakeup_events = 1;
+    prof_fd = (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+    struct sigaction sa{};
+    sa.sa_sigaction = prof_hit;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGIO, &sa, nullptr);
+    fcntl(prof_fd, F_SETFL, O_RDWR | O_NONBLOCK | O_ASYNC);
+    fcntl(prof_fd, F_SETSIG, SIGIO);
+    fcntl(prof_fd, F_SETOWN, getpid());
+    ioctl(prof_fd, PERF_EVENT_IOC_REFRESH, 1);
+  } else {
+    ioctl(prof_fd, PERF_EVENT_IOC_DISABLE, 0);
+    char name[300];
+    snprintf(name, sizeof name, "%s/samples.txt", dir);
+    FILE *f = fopen(name, "w");
+    for (unsigned i = 0; i < prof_n; i++)
+      prof_mem[i] ? fprintf(f, "%x ", prof_mem[i]) : fprintf(f, "\n");
+    fclose(f);
+  }
+}
+void d3_host_io(char) {}
+void d3_host_status(const char *) {}
+void d3_host_exit(int code) {
+  fflush(nullptr);
+  _exit(code);
+}
+void d3_host_memory(d3_host_memory_t *m) {
+  memset(m, 0, sizeof *m);
+  m->psram_free = HEAP_ROOM - heap_now();
+  m->psram_lowest = HEAP_ROOM - heap_most;
+  // The part of the stack that was painted and is still so
+  char *p = stack_low;
+  while (*p == 0x5a)
+    p++;
+  m->stack_left = p - stack_low;
+}
+}
+
+// As on the badge (port/app/d3_app.c): new blocks are zero. The engine counts on it in places.
+extern "C" void *__wrap_malloc(size_t n) { return calloc(1, n ? n : 1); }
+void *operator new(size_t n) { return calloc(1, n ? n : 1); }
+void *operator new[](size_t n) { return calloc(1, n ? n : 1); }
+void operator delete(void *p) noexcept { free(p); }
+void operator delete[](void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+void operator delete[](void *p, size_t) noexcept { free(p); }
+
+#define STACK (1024 * 1024)
+static __attribute__((noinline)) void paint() {
+  char area[STACK];
+  memset(area, 0x5a, sizeof area);
+  stack_low = area;
+  __asm__ volatile("" : : "r"(area) : "memory");
+}
+
+int main(int argc, char **argv) {
+  if (argc != 2)
+    return fprintf(stderr, "usage: d3host <folder with d3run.txt>\n"), 2;
+  dir = realpath(argv[1], nullptr);
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  paint();
+  return d3_engine_main();
+}

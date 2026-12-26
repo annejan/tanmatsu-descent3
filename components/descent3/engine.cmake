@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The engine's sources and flags, for the plugin (CMakeLists.txt) and for the
+# PC program with the same code (host/CMakeLists.txt).
+get_filename_component(D3_HERE ${CMAKE_CURRENT_LIST_DIR} ABSOLUTE)
+get_filename_component(D3_TOP ${D3_HERE}/../.. ABSOLUTE)
+set(D3_UP ${D3_TOP}/upstream)       # Descent 3 with patches/ applied (tools/upstream.sh)
+set(D3_DEPS ${D3_TOP}/build-deps)
+if(NOT EXISTS ${D3_UP}/Descent3/GameLoop.cpp)
+    message(FATAL_ERROR "upstream/ is missing: see NOTES.md, Badge build")
+endif()
+
+file(GLOB D3_SOURCES CONFIGURE_DEPENDS
+    ${D3_UP}/2dlib/*.cpp ${D3_UP}/AudioEncode/*.cpp ${D3_UP}/bitmap/*.cpp ${D3_UP}/cfile/*.cpp ${D3_UP}/libmve/*.cpp
+    ${D3_UP}/manage/*.cpp ${D3_UP}/music/*.cpp ${D3_UP}/physics/*.cpp ${D3_UP}/ui/*.cpp
+    ${D3_UP}/Descent3/*.cpp ${D3_UP}/renderer/Hardware*.cpp
+    ${D3_HERE}/port/plugin/*.cpp)
+# Not in upstream's own list, or replaced by port/plugin
+list(FILTER D3_SOURCES EXCLUDE REGEX
+    "/renderer/HardwareOpenGL|/Descent3/sdlmain|/Descent3/mission_download|/Descent3/(d3launch|editor|TableFile|winmain|ctlconfig_)")
+foreach(f ddebug/debug ddebug/error ddebug/lnxdebug ddebug/lnxmono ddio/ddio ddio/file ddio/key ddio/lnxfile
+        ddio/lnxforcefeedback ddio/lnxio ddio/lnxkey ddio/lnxkey_sdl ddio/lnxmouse ddio/sdlcontroller ddio/sdljoy
+        fix/fix grtext/grfont grtext/grtext grtext/textaux linux/lnxdata linux/registry md5/md5 misc/psglob misc/psrand
+        misc/pstring model/newstyle model/polymodel rtperformance/rtperformance sndlib/ddsoundload sndlib/hlsoundlib
+        sndlib/mixer sndlib/sdlgeometry sndlib/sdlsound sndlib/sndrender sndlib/soundload sndlib/ssl_lib
+        stream_audio/osfarchive stream_audio/streamaudio third_party/stb/stb vecmat/vector)
+    list(APPEND D3_SOURCES ${D3_UP}/${f}.cpp)
+endforeach()
+list(APPEND D3_SOURCES ${D3_UP}/third_party/libacm/decode.c)
+
+# log.h of port/plugin must come before logger/. build32 has the headers that upstream's CMake writes.
+set(D3_INCLUDES ${D3_HERE}/port/plugin ${D3_HERE}/port ${D3_UP} ${D3_TOP}/build32/lib ${D3_TOP}/build32/cfile)
+foreach(d cfile ddebug fix lib linux Descent3 ddio misc sndlib AudioEncode stream_audio bitmap grtext module
+        rtperformance model ui physics 2dlib libmve third_party/libacm libacm music unzip netcon/inetfile third_party/stb
+        renderer manage vecmat md5 scripts)
+    list(APPEND D3_INCLUDES ${D3_UP}/${d})
+endforeach()
+list(APPEND D3_INCLUDES ${D3_DEPS}/glm ${D3_DEPS}/inc)
+
+set(D3_DEFINES D3_BADGE=1 RELEASE=1 NDEBUG CHECKSUM=2273873070UL LOGGER MOCK_CLOCK POSIX PRIMARY_HOG="d3-linux.hog"
+    _USE_OGL_ACTIVE_TEXTURES __LINUX__)
+set(D3_OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -ftrivial-auto-var-init=zero -Wno-multichar)

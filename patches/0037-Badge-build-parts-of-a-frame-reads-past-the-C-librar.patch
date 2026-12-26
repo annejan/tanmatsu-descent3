@@ -1,0 +1,673 @@
+From 9ea98c1d9a40592dab2bf9657b4d8ae8c8d35428 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 18:16:28 +0100
+Subject: [PATCH] Badge build: parts of a frame, reads past the C library,
+ static script modules
+
+D3_PART() marks which part of a frame runs. With D3_BADGE, reads go through
+four aligned 16 kB buffers with read() (level 1 asked for 12 million bytes
+one by one), libraries are searched first, the script modules are part of
+the program, and the work file of the object types is a file in the game's
+folder, because the badge has no tmpfile(). Without D3_BADGE nothing
+changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/GameLoop.cpp          |  25 +++--
+ Descent3/OsirisLoadandBind.cpp |   8 ++
+ Descent3/init.cpp              |   2 +
+ Descent3/postrender.cpp        |   2 +
+ Descent3/render.cpp            |   8 +-
+ Descent3/scout_tour.cpp        |   3 +
+ Descent3/terrainrender.cpp     |   3 +
+ cfile/cfile.cpp                | 174 +++++++++++++++++++++++++++++++--
+ ddio/file.cpp                  |  11 ++-
+ ddio/lnxfile.cpp               |   6 ++
+ lib/packedblock.h              |  25 ++++-
+ lib/scout.h                    |   8 ++
+ manage/manage.cpp              |   3 +
+ sndlib/sdlsound.cpp            |   1 +
+ 14 files changed, 257 insertions(+), 22 deletions(-)
+
+diff --git a/Descent3/GameLoop.cpp b/Descent3/GameLoop.cpp
+index cb23570..49fe5d2 100644
+--- a/Descent3/GameLoop.cpp
++++ b/Descent3/GameLoop.cpp
+@@ -801,6 +801,7 @@
+ #include <cstdio>
+ #include <cstring>
+ 
++#include "scout.h"
+ #include "chrono_timer.h"
+ #include "gameloop.h"
+ #include "game.h"
+@@ -2605,8 +2606,10 @@ void GameRenderFrame(void) {
+     DrawSmallViews();
+ 
+     // Do Cockpit/Hud
+-    if (!HUD_disabled)
++    if (!HUD_disabled) {
++      D3_PART(P_HUD);
+       GameDrawHud();
++    }
+ 
+     // Render Ingame Cinematics
+     Cinematic_RenderFrame();
+@@ -2960,17 +2963,23 @@ void GameFrame(void) {
+ 
+     // Global AI Frame Stuff  -- must be before ObjMoveAll
+     RTP_tSTARTTIME(aiframeall_time, curr_time);
+-    if (DoAI) {
+-      AIFrameAll();
++    {
++      D3_PART(P_AI);
++      if (DoAI) {
++        AIFrameAll();
++      }
++      a_life.DoFrame();
+     }
+-    a_life.DoFrame();
+     RTP_tENDTIME(aiframeall_time, curr_time);
+ 
+     // ApplyShadowsToRooms ();
+ 
+     // Move objects for this frame
+     RTP_tSTARTTIME(objframe_time, curr_time);
+-    ObjDoFrameAll();
++    {
++      D3_PART(P_OBJECTS);
++      ObjDoFrameAll();
++    }
+     RTP_tENDTIME(objframe_time, curr_time);
+ 
+     RTP_tSTARTTIME(matcenframe_time, curr_time);
+@@ -3022,7 +3031,10 @@ void GameFrame(void) {
+ 
+   // do music always.
+   RTP_tSTARTTIME(musicframe_time, curr_time);
+-  GameProcessMusic();
++  {
++    D3_PART(P_MUSIC);
++    GameProcessMusic();
++  }
+   RTP_tENDTIME(musicframe_time, curr_time);
+ 
+   if ((Demo_paused) && (Demo_flags == DF_PLAYBACK) && !is_game_idle) {
+@@ -3048,6 +3060,7 @@ void GameFrame(void) {
+     RTP_tSTARTTIME(renderframe_time, curr_time);
+     if (!Skip_render_game_frame) {
+       // Render the frame
++      D3_PART(P_RENDER);
+       GameRenderFrame();
+     }
+     RTP_tENDTIME(renderframe_time, curr_time);
+diff --git a/Descent3/OsirisLoadandBind.cpp b/Descent3/OsirisLoadandBind.cpp
+index d680020..0d20daf 100644
+--- a/Descent3/OsirisLoadandBind.cpp
++++ b/Descent3/OsirisLoadandBind.cpp
+@@ -887,6 +887,14 @@ int get_full_path_to_module(const std::filesystem::path &module_name, std::files
+ 
+   basename = adjusted_fname.stem();
+ 
++#ifdef D3_BADGE
++  // The script modules are linked in (d3_modules.cpp)
++  extern const char *d3_static_module(const char *stem);
++  if (!d3_static_module(PATH_TO_CSTR(basename)))
++    return -2;
++  fullpath = basename;
++  return -1;
++#endif
+   if (ppath.empty()) {
+     adjusted_name = adjusted_fname;
+   } else {
+diff --git a/Descent3/init.cpp b/Descent3/init.cpp
+index 91c5b0a..d7fc144 100644
+--- a/Descent3/init.cpp
++++ b/Descent3/init.cpp
+@@ -1493,7 +1493,9 @@ void InitIOSystems(bool editor) {
+   if (platform_dir.empty()) {
+     LOG_WARNING << "Platform data directory not found: " << datadir;
+   } else {
++#ifndef D3_BADGE
+     platform_dir = std::filesystem::canonical(platform_dir);
++#endif
+     cf_AddBaseDirectory(platform_dir);
+   }
+   // TODO: add Steam/registry locations
+diff --git a/Descent3/postrender.cpp b/Descent3/postrender.cpp
+index 2845478..6f21788 100644
+--- a/Descent3/postrender.cpp
++++ b/Descent3/postrender.cpp
+@@ -76,6 +76,7 @@
+ #include "..\neweditor\globals.h"
+ #endif
+ 
++#include "scout.h"
+ #include "object.h"
+ #include "viseffect.h"
+ #include "render.h"
+@@ -231,6 +232,7 @@ void DrawPostrenderFace(int roomnum, int facenum, bool change_z) {
+ 
+ // Renders all the objects/viseffects/walls we have in our postrender list
+ void PostRender(int roomnum) {
++  D3_PART(P_MODELS);
+   g3_GetViewPosition(&Viewer_eye);
+   g3_GetUnscaledMatrix(&Viewer_orient);
+ 
+diff --git a/Descent3/render.cpp b/Descent3/render.cpp
+index 8f10ec0..7160425 100644
+--- a/Descent3/render.cpp
++++ b/Descent3/render.cpp
+@@ -34,6 +34,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ 
++#include "scout.h"
+ #include "pagedtable.h"
+ #include "render.h"
+ #include "3d.h"
+@@ -2873,6 +2874,7 @@ void RenderMirroredRoom(room *rp) {
+ // Renders a specific room.  If pos_offset is not NULL, adds that offset to each of the
+ // rooms vertices
+ void RenderRoom(room *rp) {
++  D3_PART(P_ROOMS);
+   Num_glows_this_frame = 0;
+ 
+   // Set up rendering states
+@@ -3029,6 +3031,7 @@ void GetRoomDynamicScalar(vector *pos, room *rp, float *r, float *g, float *b) {
+ uint8_t Trick_type = 0;
+ // Render the objects and viseffects in a room.  Do a simple sort
+ void RenderRoomObjects(room *rp) {
++  D3_PART(P_MODELS);
+   int n_objs = 0, objnum, i, visnum;
+   float zdist;
+   if (!Render_mirror_for_room && UseHardware)
+@@ -3359,7 +3362,10 @@ void RenderMine(int viewer_roomnum, int flag_automap, int called_from_terrain) {
+     Terrain_portal_left = Render_width;
+   }
+   // Build the list of visible rooms
+-  BuildRoomList(viewer_roomnum); // fills in Render_list & N_render_segs
++  {
++    D3_PART(P_VISIBLE);
++    BuildRoomList(viewer_roomnum);
++  } // fills in Render_list & N_render_segs
+ 
+   // If we determined that the terrain is visible, render it
+   if (Must_render_terrain && !Called_from_terrain && !(In_editor_mode && Render_inside_only)) {
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 07dd22c..bd4ec4a 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -115,6 +115,7 @@ static std::vector<std::string> plan;
+ static size_t pi;
+ static long tour_start = -1, step_start = -1;
+ static int tour_no;
++unsigned long scout_views; // view points so far
+ 
+ static bool tour(long game_frame, int per) { // true when done
+   static int fire = getenv("D3SCOUT_FIRE") ? atoi(getenv("D3SCOUT_FIRE")) : 0;
+@@ -164,6 +165,8 @@ static bool tour(long game_frame, int per) { // true when done
+   Player_object->mtype.phys_info.velocity = vector{};
+   Player_object->mtype.phys_info.rotvel = vector{};
+   bool first = (game_frame - tour_start) % per == 0;
++  if (first)
++    scout_views++;
+   if (first)
+     if (FILE *f = scout_log_file())
+       fprintf(f, "T %ld %d %d %d\n", game_frame, v.kind, v.a, v.b);
+diff --git a/Descent3/terrainrender.cpp b/Descent3/terrainrender.cpp
+index 8759968..3fdc25c 100644
+--- a/Descent3/terrainrender.cpp
++++ b/Descent3/terrainrender.cpp
+@@ -791,6 +791,7 @@
+ void RenderMine(int viewer_roomnum, int flag_automap, int called_from_terrain, bool render_all, bool outline, bool flat,
+                 prim *prim);
+ #endif
++#include "scout.h"
+ #include "terrain.h"
+ #include "grdefs.h"
+ #include "3d.h"
+@@ -1297,6 +1298,7 @@ void DrawCloudLayer() {
+ // render to the whole screen.  Passing valid values will only render tiles visible in the
+ // specified window (though it won't clip those tiles to the window)
+ void RenderTerrain(uint8_t from_mine, int left, int top, int right, int bot) {
++  D3_PART(P_TERRAIN);
+   static int first = 1;
+   if (first) {
+     InitTerrainRenderSpeedups();
+@@ -1411,6 +1413,7 @@ void RenderTerrain(uint8_t from_mine, int left, int top, int right, int bot) {
+ 
+   // Show objects
+   if (nt < 1 || UseHardware) {
++    D3_PART(P_MODELS);
+     RenderAllTerrainObjects();
+   }
+ 
+diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
+index 82bbe47..f008d4e 100644
+--- a/cfile/cfile.cpp
++++ b/cfile/cfile.cpp
+@@ -37,6 +37,131 @@
+ #include "log.h"
+ #include "mem.h"
+ #include "pserror.h"
++#ifdef D3_BADGE
++// Reads of a file that is open for reading go through these. The engine reads most things a byte at a time
++// (12 million calls for level 1), and every call of the C library costs a lock; and the card's time is
++// counted on its own.
++#include "d3_parts.h"
++#include <unistd.h>
++namespace {
++struct ReadBuffer {
++  FILE *f;
++  long at;         // where the reader is
++  long from, len;  // what the buffer holds
++  long file_at;    // where the C library is, -1: not known
++  unsigned used;
++};
++constexpr long kBuffer = 16384;
++ReadBuffer Read_buffers[4];
++alignas(128) uint8_t Read_bytes[4][kBuffer];
++unsigned Read_clock;
++FILE *Read_last;
++ReadBuffer *Read_last_buffer;
++
++ReadBuffer *read_buffer(FILE *f) {
++  if (f == Read_last)
++    return Read_last_buffer;
++  ReadBuffer *b = nullptr;
++  for (auto &e : Read_buffers)
++    if (e.f == f)
++      b = &e;
++  if (!b) {
++    b = &Read_buffers[0];
++    for (auto &e : Read_buffers)
++      if (e.used < b->used)
++        b = &e;
++    // The one that goes: its file must be where its reader is
++    if (b->f)
++      lseek(fileno(b->f), b->at, SEEK_SET);
++    *b = {f, (long)lseek(fileno(f), 0, SEEK_CUR), 0, 0, -1, 0};
++    b->file_at = b->at;
++  }
++  b->used = ++Read_clock;
++  Read_last = f;
++  Read_last_buffer = b;
++  return b;
++}
++long card_read(ReadBuffer *b, uint8_t *to, long at, long n) {
++  // Past the C library: whole aligned blocks go from the card to their place without a copy.
++  const int fd = fileno(b->f);
++  if (b->file_at != at) {
++    d3_io_begin('S');
++    lseek(fd, at, SEEK_SET);
++    d3_io_end(0);
++  }
++  d3_io_begin('R');
++  long r = 0, k;
++  while (r < n && (k = (long)read(fd, to + r, n - r)) > 0)
++    r += k;
++  d3_io_end(r);
++  b->file_at = at + r;
++  return r;
++}
++size_t read_bytes(void *to, long n, FILE *f) {
++  ReadBuffer *b = read_buffer(f);
++  uint8_t *out = (uint8_t *)to;
++  long left = n;
++  while (left > 0) {
++    long o = b->at - b->from;
++    if (o >= 0 && o < b->len) {
++      long k = std::min(left, b->len - o);
++      memcpy(out, Read_bytes[b - Read_buffers] + o, k);
++      b->at += k, out += k, left -= k;
++      continue;
++    }
++    long k;
++    // Large, from the start of a sector to a place the card can write to: straight there
++    if (left >= kBuffer && !(b->at & 511) && !((uintptr_t)out & 127)) {
++      k = card_read(b, out, b->at, left & ~511l);
++      b->at += k, out += k, left -= k;
++    } else {
++      b->from = b->at & ~511l;
++      b->len = 0;
++      k = b->len = card_read(b, Read_bytes[b - Read_buffers], b->from, kBuffer);
++      if (b->from + k <= b->at)
++        k = 0;
++    }
++    if (k <= 0)
++      break;
++  }
++  return n - left;
++}
++int read_seek(FILE *f, long at) {
++  read_buffer(f)->at = at;
++  return 0;
++}
++void read_close(FILE *f) {
++  for (auto &e : Read_buffers)
++    if (e.f == f)
++      e = {};
++  if (Read_last == f)
++    Read_last = nullptr;
++}
++FILE *counted_fopen(const char *name, const char *mode) {
++  d3_io_begin('O');
++  FILE *f = fopen(name, mode);
++  d3_io_end(0);
++  return f;
++}
++} // namespace
++#define fopen counted_fopen
++// How far each open file was read, only with D3_FILES set (tools/cardfolder.py)
++#include <map>
++static std::map<CFILE *, uint32_t> File_read_to;
++static bool track_files() {
++  static const bool on = getenv("D3_FILES") != nullptr;
++  return on;
++}
++static void read_to(CFILE *cfp, uint32_t at) {
++  if (track_files())
++    File_read_to[cfp] = std::max(File_read_to[cfp], at);
++}
++extern void d3_file_used(const char *library, const char *name, unsigned read, unsigned length);
++#else
++#define read_bytes(to, n, f) fread(to, 1, n, f)
++#define read_seek(f, at) fseek(f, at, SEEK_SET)
++#define read_close(f)
++#endif
+ 
+ // Library structures
+ struct library_entry {
+@@ -303,8 +428,10 @@ void cf_CloseLibrary(int handle) {
+         prev->next = lib->next;
+       else
+         Libraries = lib->next;
+-      if (lib->file)
++      if (lib->file) {
++        read_close(lib->file);
+         fclose(lib->file);
++      }
+       return; // successful close
+     }
+   }
+@@ -416,7 +543,7 @@ CFILE *cf_OpenFileInLibrary(const std::filesystem::path &filename, int libhandle
+   cfile->lib_offset = lib->entries[i].offset;
+   cfile->position = 0;
+   cfile->flags = 0;
+-  r = fseek(fp, cfile->lib_offset, SEEK_SET);
++  r = read_seek(fp, cfile->lib_offset);
+   ASSERT(r == 0);
+   return cfile;
+ }
+@@ -469,7 +596,7 @@ CFILE *open_file_in_lib(const char *filename) {
+       cfile->lib_offset = lib->entries[i].offset;
+       cfile->position = 0;
+       cfile->flags = 0;
+-      r = fseek(fp, cfile->lib_offset, SEEK_SET);
++      r = read_seek(fp, cfile->lib_offset);
+       ASSERT(r == 0);
+       return cfile;
+     }
+@@ -538,6 +665,14 @@ CFILE *open_file_in_directory(const std::filesystem::path &filename, const char
+ // Returns:		the CFile handle, or NULL if file not opened
+ CFILE *cfopen(const std::filesystem::path &filename, const char *mode) {
+   CFILE *cfile;
++#ifdef D3_BADGE
++  // A look in a folder of the card takes milliseconds, a look in the libraries does not: libraries first.
++  if (mode[0] == 'r' && !filename.has_parent_path() && (cfile = open_file_in_lib(PATH_TO_CSTR(filename)))) {
++    if (mode[1] == 't')
++      cfile->flags |= CFF_TEXT;
++    return cfile;
++  }
++#endif
+ 
+   // Check for valid mode
+   ASSERT((mode[0] == 'r') || (mode[0] == 'w'));
+@@ -598,6 +733,12 @@ void cfclose(CFILE *cfp) {
+     std::shared_ptr<library> lib;
+     for (lib = Libraries; lib; lib = lib->next) {
+       if (lib->handle == cfp->lib_handle) { // found the library
++#ifdef D3_BADGE
++        if (track_files()) {
++          d3_file_used(PATH_TO_CSTR(lib->name), cfp->name, File_read_to[cfp], cfp->size);
++          File_read_to.erase(cfp);
++        }
++#endif
+         // if library doesn't already have a file, give it this one
+         if (lib->file == nullptr) {
+           lib->file = cfp->file;
+@@ -608,8 +749,10 @@ void cfclose(CFILE *cfp) {
+     }
+   }
+   // If the file handle wasn't given back to library, close the file
+-  if (cfp->file)
++  if (cfp->file) {
++    read_close(cfp->file);
+     fclose(cfp->file);
++  }
+   // free the name, if allocated
+   if (!cfp->lib_offset)
+     mem_free(cfp->name);
+@@ -625,7 +768,10 @@ int cfgetc(CFILE *cfp) {
+   if (cfp->position >= cfp->size)
+     return EOF;
+ 
+-  fread(ch, 1, 1, cfp->file);
++  read_bytes(ch, 1, cfp->file);
++#ifdef D3_BADGE
++  read_to(cfp, cfp->position + 2);
++#endif
+   c = ch[0];
+   // c = getc( cfp->file );
+   if (cfeof(cfp))
+@@ -639,7 +785,7 @@ int cfgetc(CFILE *cfp) {
+       if (c == 10) // return LF as newline
+         c = '\n';
+       else if (c == 13) { // check for CR/LF pair
+-        fread(ch, 1, 1, cfp->file);
++        read_bytes(ch, 1, cfp->file);
+         int cc = ch[0]; // getc(cfp->file);
+         // if (cc != EOF) {
+         if (!cfeof(cfp)) {
+@@ -647,7 +793,7 @@ int cfgetc(CFILE *cfp) {
+             cfp->position++; //..yes, so swallow it
+           else {
+             // ungetc(cc,cfp->file);	//..no, so put it back
+-            fseek(cfp->file, -1, SEEK_CUR);
++            cfseek(cfp, 0, SEEK_CUR);
+           }
+         }
+         c = '\n'; // return CR or CR/LF pair as newline
+@@ -673,6 +819,13 @@ int cfseek(CFILE *cfp, long offset, int where) {
+   default:
+     return 1;
+   }
++#ifdef D3_BADGE
++  if (!(cfp->flags & CFF_WRITING)) {
++    c = read_seek(cfp->file, cfp->lib_offset + goal_position);
++    cfp->position = goal_position;
++    return c;
++  }
++#endif
+   c = fseek(cfp->file, cfp->lib_offset + goal_position, SEEK_SET);
+   cfp->position = ftell(cfp->file) - cfp->lib_offset;
+   return c;
+@@ -712,9 +865,12 @@ int cf_ReadBytes(uint8_t *buf, int count, CFILE *cfp) {
+   const char *error_msg = eof_error; // default error
+   ASSERT(!(cfp->flags & CFF_TEXT));
+   if (cfp->position + count <= cfp->size) {
+-    i = fread(buf, 1, count, cfp->file);
++    i = read_bytes(buf, count, cfp->file);
+     if (i == count) {
+       cfp->position += i;
++#ifdef D3_BADGE
++      read_to(cfp, cfp->position);
++#endif
+       return i;
+     }
+     // if not EOF, then get the error message
+@@ -937,7 +1093,7 @@ void cf_CopyFileTime(const std::filesystem::path &dest, const std::filesystem::p
+ //	rewinds cfile position
+ void cf_Rewind(CFILE *fp) {
+   if (fp->lib_offset) {
+-    int r = fseek(fp->file, fp->lib_offset, SEEK_SET);
++    int r = read_seek(fp->file, fp->lib_offset);
+     ASSERT(r == 0);
+   } else {
+     rewind(fp->file);
+diff --git a/ddio/file.cpp b/ddio/file.cpp
+index 378305b..8602876 100644
+--- a/ddio/file.cpp
++++ b/ddio/file.cpp
+@@ -21,6 +21,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <iterator>
++#include <ctime>
+ #include <random>
+ #include <regex>
+ #include <SDL3/SDL_filesystem.h>
+@@ -176,7 +177,11 @@ std::filesystem::path ddio_GetTmpFileName(const std::filesystem::path &basedir,
+ 
+   // we intentionally do NOT use the same RNG as the "game" logic. that RNG is seed-controlled for tests,
+   // and using it here would introduce an uncontrollable source of randomness from potential tmpdir collisions
+-  thread_local std::minstd_rand gen{std::random_device{}()};
++#ifdef D3_BADGE
++  static std::minstd_rand gen{(unsigned)time(nullptr) + 1};
++#else
++  static std::minstd_rand gen{std::random_device{}()};
++#endif
+   std::uniform_int_distribution<size_t> pick(0, sizeof(alphanum) - 2);
+ 
+   int tries = 20;
+@@ -203,7 +208,7 @@ std::filesystem::path ddio_GetPrefPath(const char *org, const char *app) {
+     LOG_ERROR << "Failed to get writable preference path!";
+     return {};
+   }
+-  std::filesystem::path result = std::filesystem::canonical(pref_path);
++  std::filesystem::path result = std::filesystem::path(pref_path);
+   SDL_free(pref_path);
+   return result;
+ }
+@@ -214,6 +219,6 @@ std::filesystem::path ddio_GetBasePath() {
+     LOG_ERROR << "Failed to get parent path of executable!";
+     return {};
+   }
+-  std::filesystem::path result = std::filesystem::canonical(exe_path);
++  std::filesystem::path result = std::filesystem::path(exe_path);
+   return result;
+ }
+diff --git a/ddio/lnxfile.cpp b/ddio/lnxfile.cpp
+index 802d378..1f80cf4 100644
+--- a/ddio/lnxfile.cpp
++++ b/ddio/lnxfile.cpp
+@@ -66,7 +66,13 @@
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#ifdef D3_BADGE
++struct utimbuf { time_t actime, modtime; };
++static int utime(const char *, const utimbuf *) { return 0; }
++#define kill(pid, sig) (errno = ESRCH, -1)
++#else
+ #include <utime.h>
++#endif
+ 
+ #if MACOSX
+ #include <ctype.h>
+diff --git a/lib/packedblock.h b/lib/packedblock.h
+index 19fdd77..3337097 100644
+--- a/lib/packedblock.h
++++ b/lib/packedblock.h
+@@ -13,6 +13,18 @@ typedef uint32_t __attribute__((may_alias)) packed_word;
+ inline FILE *Packed_file;      // one for all blocks, gone when the game ends
+ inline uint32_t Packed_file_end;
+ 
++#ifdef D3_BADGE
++// The badge has no folder for tmpfile(); the time on the card is counted.
++#include <string>
++#include "d3_host.h"
++#include "d3_parts.h"
++inline FILE *packed_file_open() { return fopen((std::string(d3_host_dir()) + "/tmp/objects.wrk").c_str(), "w+b"); }
++#else
++inline FILE *packed_file_open() { return tmpfile(); }
++static inline void d3_io_begin(char) {}
++static inline void d3_io_end(uint32_t) {}
++#endif
++
+ template <class T, int N> class PackedBlock {
+   static_assert(sizeof(T) * N % 4 == 0);
+   static constexpr int WORDS = sizeof(T) * N / 4;
+@@ -24,7 +36,10 @@ template <class T, int N> class PackedBlock {
+     packed_word *d = (packed_word *)mem_malloc(WORDS * 4);
+     memset(d, 0, WORDS * 4);
+     uint32_t *in = (uint32_t *)mem_malloc(m_packed * 4), *s = in;
+-    if (fseek(Packed_file, m_offset * 4, SEEK_SET) || fread(in, 4, m_packed, Packed_file) != m_packed)
++    d3_io_begin('R');
++    const bool bad = fseek(Packed_file, m_offset * 4, SEEK_SET) || fread(in, 4, m_packed, Packed_file) != m_packed;
++    d3_io_end(m_packed * 4);
++    if (bad)
+       Error("Cannot read the work file of the object types");
+     for (int i = 0; i < WORDS;) {
+       uint32_t h = *s++;
+@@ -80,8 +95,12 @@ public:
+       Packed_file_end += n;
+     }
+     if (!Packed_file)
+-      Packed_file = tmpfile();
+-    if (!Packed_file || fseek(Packed_file, m_offset * 4, SEEK_SET) || fwrite(out, 4, n, Packed_file) != (size_t)n)
++      Packed_file = packed_file_open();
++    d3_io_begin('W');
++    const bool bad = !Packed_file || fseek(Packed_file, m_offset * 4, SEEK_SET) ||
++                     fwrite(out, 4, n, Packed_file) != (size_t)n;
++    d3_io_end(0);
++    if (bad)
+       Error("Cannot write the work file of the object types");
+     mem_free(out);
+     mem_free(m_data);
+diff --git a/lib/scout.h b/lib/scout.h
+index 17f1403..fd9c501 100644
+--- a/lib/scout.h
++++ b/lib/scout.h
+@@ -44,3 +44,11 @@ unsigned scout_poly_hash(bool reset); // over everything handed to the GPU since
+ extern void (*scout_audio_hook)();    // mixes one frame of sound in the game thread
+ void scout_phase(const char *name);   // logs heap now and highest since the last phase
+ void scout_bind(int slot, int handle, int lightmap);
++
++// --- badge build: where the time of a frame goes ---
++#ifdef D3_BADGE
++#include "d3_parts.h"
++#define D3_PART(p) D3Part d3_part_scope(p)
++#else
++#define D3_PART(p)
++#endif
+diff --git a/manage/manage.cpp b/manage/manage.cpp
+index 0a13c44..14674d8 100644
+--- a/manage/manage.cpp
++++ b/manage/manage.cpp
+@@ -535,6 +535,9 @@ void mng_BackupTableFile();
+ int mng_IsNetworkUp() {
+   if (Stand_alone)
+     return 0;
++#ifdef D3_BADGE
++  return 0;
++#endif
+ 
+   char net_dir[255] = {0};
+   int dirlen = 255;
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index 5d6b0fc..238b309 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -102,6 +102,7 @@ int lnxsound::InitSoundLib(char mixer_type, oeApplication *sos, uint8_t max_soun
+     static software_mixer *mx;
+     mx = &m_mixer;
+     scout_audio_hook = [] {
++      D3_PART(P_MIXER);
+       static char buf[SOUNDLIB_SAMPLE_RATE * 16 / 1000 * SOUNDLIB_CHANNELS * 2];
+       mx->StreamMixer(buf, sizeof buf);
+     };
+-- 
+2.98.0
+

@@ -1,0 +1,240 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Stands in for renderer/HardwareOpenGL.cpp: draws nothing. It does the work
+// that any renderer has before its first pixel, so that the time of the
+// engine in front of it is measured with its true load on the memory:
+//  - a texture or lightmap that is bound is made present (read from the card
+//    when it was put away), and one row of it is read,
+//  - every polygon goes through the full transform and the projection, and
+//    is thrown away when it is behind the near plane or beside the picture.
+// Filling pixels is not in it: that cost comes on top.
+#include <cstring>
+
+#include "3d.h"
+#include "HardwareInternal.h"
+#include "bitmap.h"
+#include "d3_parts.h"
+#include "grdefs.h"
+#include "lightmap.h"
+#include "log.h"
+#include "NewBitmap.h"
+#include "renderer.h"
+#include "scout.h"
+
+int Bump_map = 0;
+int Bumpmap_ready = 0;
+float Z_bias = 0.0f;
+uint8_t Renderer_close_flag = 0;
+renderer_type Renderer_type = RENDERER_OPENGL;
+bool OpenGL_multitexture_state = false;
+extern uint8_t Renderer_initted;
+extern rendering_state gpu_state;
+extern renderer_preferred_state gpu_preferred_state;
+extern int gpu_last_frame_polys_drawn, gpu_last_frame_verts_processed, gpu_last_uploaded;
+extern float gpu_Alpha_multiplier;
+
+// Since the start; d3_main.cpp takes the differences.
+D3NullStats d3_null;
+
+static float full[4][4]; // model view times projection, vectors on the left
+static float mv[4][4], proj[4][4];
+static bool dirty, passthru;
+static float half_w = 200, half_h = 120;
+static volatile unsigned sink;
+
+static void refresh() {
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++)
+      full[y][x] = mv[y][0] * proj[0][x] + mv[y][1] * proj[1][x] + mv[y][2] * proj[2][x] + mv[y][3] * proj[3][x];
+  dirty = false;
+}
+
+template <typename V> static void polygon(const V *v, uint32_t nv) {
+  d3_null.polys++;
+  d3_null.verts += nv;
+  if (passthru)
+    return;
+  if (dirty)
+    refresh();
+  unsigned all = 31;
+  float area = 0, x0 = 0, y0 = 0, px = 0, py = 0;
+  for (uint32_t i = 0; i < nv; i++) {
+    const float x = v[i].pos.x(), y = v[i].pos.y(), z = v[i].pos.z();
+    const float cx = x * full[0][0] + y * full[1][0] + z * full[2][0] + full[3][0];
+    const float cy = x * full[0][1] + y * full[1][1] + z * full[2][1] + full[3][1];
+    const float cz = x * full[0][2] + y * full[1][2] + z * full[2][2] + full[3][2];
+    const float cw = x * full[0][3] + y * full[1][3] + z * full[2][3] + full[3][3];
+    all &= (cz < -cw) | (cx < -cw) << 1 | (cx > cw) << 2 | (cy < -cw) << 3 | (cy > cw) << 4;
+    if (cw > 1e-6f) {
+      const float w = 1.0f / cw, sx = cx * w * half_w, sy = cy * w * half_h;
+      if (i == 0)
+        x0 = sx, y0 = sy;
+      else
+        area += (px - x0) * (sy - y0) - (sx - x0) * (py - y0);
+      px = sx, py = sy;
+    }
+  }
+  if (all)
+    d3_null.outside++;
+  else if (area != 0)
+    d3_null.drawn++;
+}
+
+void gpu_BindTexture(int handle, int map_type, int slot) {
+  static int last[2] = {-1, -1};
+  const int key = handle * 2 + (map_type == MAP_TYPE_LIGHTMAP);
+  const bool same = last[slot & 1] == key;
+  last[slot & 1] = key;
+  // Asked in every bind, as the PC runs do: it also says "used in this frame".
+  uint16_t *data;
+  int w;
+  if (map_type == MAP_TYPE_LIGHTMAP) {
+    if (handle < 0)
+      return;
+    data = lm_data(handle);
+    w = lm_w(handle);
+    GameLightmaps[handle].flags &= ~(LF_CHANGED | LF_BRAND_NEW | LF_LIMITS);
+  } else {
+    data = bm_data(handle, 0);
+    w = bm_w(handle, 0);
+    GameBitmaps[handle].flags &= ~(BF_CHANGED | BF_BRAND_NEW);
+  }
+  if (same || !data)
+    return;
+  d3_null.binds++;
+  unsigned s = 0;
+  for (int i = 0; i < w; i += 16)
+    s += data[i];
+  sink = s;
+}
+
+void gpu_RenderPolygon(PosColorUVVertex *v, uint32_t nv) { polygon(v, nv); }
+void gpu_RenderPolygonUV2(PosColorUV2Vertex *v, uint32_t nv) { polygon(v, nv); }
+void gpu_SetMultitextureBlendMode(bool state) { OpenGL_multitexture_state = state; }
+void gpu_DrawFlatPolygon3D(g3Point **p, int nv) {
+  gpu_SetMultitextureBlendMode(false);
+  PosColorUVVertex v[MAX_POINTS_IN_POLY];
+  for (int i = 0; i < nv; i++) {
+    v[i].pos = p[i]->p3_vecPreRot;
+    v[i].color = DeterminePointColor(p[i], true, false, true);
+  }
+  gpu_RenderPolygon(v, nv);
+}
+
+static void defaults() {
+  gpu_state.cur_color = 0x00FFFFFF;
+  gpu_state.cur_zbuffer_state = -1;
+  gpu_state.cur_texture_quality = -1;
+  gpu_state.cur_light_state = LS_GOURAUD;
+  gpu_state.cur_color_model = CM_MONO;
+  gpu_state.cur_bilinear_state = -1;
+  gpu_state.cur_alpha_type = AT_TEXTURE;
+  rend_SetAlphaType(AT_ALWAYS);
+  rend_SetAlphaValue(255);
+  rend_SetFiltering(1);
+  rend_SetLighting(LS_NONE);
+  rend_SetTextureType(TT_FLAT);
+  rend_SetColorModel(CM_RGB);
+  rend_SetZBufferState(1);
+  OpenGL_multitexture_state = false;
+}
+
+int rend_Init(renderer_type state, oeApplication *, renderer_preferred_state *pref) {
+  if (pref)
+    gpu_preferred_state = *pref;
+  Renderer_type = state;
+  Renderer_initted = 1;
+  gpu_state.screen_width = gpu_preferred_state.width;
+  gpu_state.screen_height = gpu_preferred_state.height;
+  defaults();
+  g3_ForceTransformRefresh();
+  gpu_state.initted = 1;
+  LOG_INFO.printf("Null renderer, %d x %d", gpu_state.screen_width, gpu_state.screen_height);
+  return 1;
+}
+int rend_ReInit() { return rend_Init(Renderer_type, nullptr, &gpu_preferred_state); }
+void rend_Close() { Renderer_initted = 0; }
+int rend_InitOpenGLWindow(oeApplication *app, renderer_preferred_state *p) { return rend_Init(RENDERER_OPENGL, app, p); }
+void rend_CloseOpenGLWindow() {}
+bool rend_InitWindowMode() { return true; }
+void rend_SetFullScreen(bool) {}
+void rend_SetGammaValue(float val) { gpu_preferred_state.gamma = val; }
+void rend_SetMipState(int8_t) {}
+void rend_SetRendererType(renderer_type state) { Renderer_type = state; }
+
+void rend_SetFlatColor(ddgr_color color) { gpu_state.cur_color = color; }
+void rend_SetFogState(int8_t) {}
+void rend_SetFogBorders(float, float) {}
+void rend_SetFogColor(ddgr_color) {}
+void rend_SetLighting(light_state state) { gpu_state.cur_light_state = state == LS_PHONG ? LS_GOURAUD : state; }
+void rend_SetColorModel(color_model state) { gpu_state.cur_color_model = state; }
+void rend_SetTextureType(texture_type state) {
+  if (state == gpu_state.cur_texture_type)
+    return;
+  gpu_state.cur_texture_quality = state == TT_FLAT ? 0 : 2;
+  gpu_state.cur_texture_type = state;
+}
+void rend_SetZBufferState(int8_t state) { gpu_state.cur_zbuffer_state = state; }
+void rend_SetZBufferWriteMask(int) {}
+void rend_SetCoplanarPolygonOffset(float) {}
+void rend_SetAlphaType(int8_t atype) {
+  if (atype == gpu_state.cur_alpha_type)
+    return;
+  if (atype == AT_ALWAYS || atype == AT_TEXTURE)
+    rend_SetAlphaValue(255);
+  gpu_state.cur_alpha_type = atype;
+  gpu_Alpha_multiplier = rend_GetAlphaMultiplier();
+}
+
+void rend_StartFrame(int x1, int y1, int x2, int y2, int) {
+  gpu_state.clip_x1 = x1;
+  gpu_state.clip_y1 = y1;
+  gpu_state.clip_x2 = x2;
+  gpu_state.clip_y2 = y2;
+}
+void rend_EndFrame() {}
+void rend_Flip() {
+  static unsigned p, v;
+  gpu_last_frame_polys_drawn = d3_null.polys - p;
+  gpu_last_frame_verts_processed = d3_null.verts - v;
+  gpu_last_uploaded = 0;
+  p = d3_null.polys;
+  v = d3_null.verts;
+  d3_null.flips++;
+}
+void rend_ClearScreen(ddgr_color) {}
+void rend_ClearZBuffer() {}
+void rend_ResetCache() {}
+void rend_FillRect(ddgr_color, int, int, int, int) {}
+void rend_SetPixel(ddgr_color, int, int) {}
+ddgr_color rend_GetPixel(int, int) { return 0; }
+void rend_DrawLine(int, int, int, int) { d3_null.lines++; }
+void rend_DrawSpecialLine(g3Point *, g3Point *) {
+  g3_RefreshTransforms(true);
+  d3_null.lines++;
+}
+std::unique_ptr<NewBitmap> rend_Screenshot() { return nullptr; }
+void rend_Screenshot(int) {}
+void rend_CopyBitmapToFramebuffer(int, int, int) {}
+void rend_SetFrameBufferCopyState(bool) {}
+void *rend_RetrieveDirectDrawObj(void **front, void **back) {
+  *front = *back = nullptr;
+  return nullptr;
+}
+
+void rend_TransformSetToPassthru() { passthru = true; }
+void rend_TransformSetViewport(int, int, int w, int h) {
+  half_w = w * 0.5f;
+  half_h = h * 0.5f;
+}
+void rend_TransformSetProjection(float t[4][4]) {
+  memcpy(proj, t, sizeof proj);
+  dirty = true;
+  passthru = false;
+}
+void rend_TransformSetModelView(float t[4][4]) {
+  memcpy(mv, t, sizeof mv);
+  dirty = true;
+  passthru = false;
+}

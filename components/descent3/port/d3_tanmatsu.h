@@ -1,0 +1,30 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Descent 3's engine on the Tanmatsu: what main/ and port/app share.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+#define D3_SD_MOUNT "/sd"
+#define D3_FOLDER   "/descent3"
+#define D3_GAME_DIR D3_SD_MOUNT D3_FOLDER
+#define D3_PLUGIN   D3_GAME_DIR "/d3.plg"
+
+// First thing in app_main(): back to the launcher after this many seconds,
+// whatever happens. d3_autotest_load() replaces it by the number in
+// autotest.txt, when that file is there.
+void d3_autotest_guard(void);
+void d3_autotest_load(void);
+
+// Starts the engine on a task of its own and returns.
+void d3_tanmatsu_start(void);
+// Back to the launcher from any task. Does not return.
+void d3_tanmatsu_quit(void);
+
+bool d3_plugin_load(const char* path, char* error, size_t error_size);
+int  d3_plugin_run(void);
+
+void d3_screen_show(const char* message, const char* footer);
+void d3_screen_progress(const char* message, const char* name, unsigned percent);
+void d3_screen_end(void);
