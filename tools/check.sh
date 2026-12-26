@@ -4,10 +4,11 @@
 here=$(cd "$(dirname "$0")/.." && pwd); cd "$here" || exit 1
 tag=$1; ref=$2
 ./tools/build32.sh > run/b.log 2>&1 || { grep -E "error|undefined" run/b.log | head -20; exit 1; }
-CORE=12 PICS=8 ./tools/run32.sh $tag-1 1 tour,save,load,wait:30,tour,warp:4,tour,exit > run/$tag-1.txt &
-CORE=13 PICS=8 ./tools/run32.sh $tag-8 8 tour,save,load,wait:30,tour,exit > run/$tag-8.txt
+cp -f build32/build/Descent3 run/last.bin; echo $tag > run/last.tag
+CORE=4 PICS=8 ./tools/run32.sh $tag-1 1 tour,save,load,wait:30,tour,warp:4,tour,exit > run/$tag-1.txt &
+CORE=5 PICS=8 ./tools/run32.sh $tag-8 8 tour,save,load,wait:30,tour,exit > run/$tag-8.txt
 r8=$?; wait $!; r1=$?
-[ $r1 = 0 ] && [ $r8 = 0 ] || { echo "FAILED: level 1 run $r1, level 8 run $r8"; tail -4 run/$tag-1.txt run/$tag-8.txt; }
+[ $r1 = 0 ] && [ $r8 = 0 ] || { echo "FAILED: level 1 run $r1, level 8 run $r8"; tail -4 run/$tag-1.txt run/$tag-8.txt; exit 1; }
 st=$(./tools/static.sh)
 python3 - "$tag" "$st" <<'P'
 import sys

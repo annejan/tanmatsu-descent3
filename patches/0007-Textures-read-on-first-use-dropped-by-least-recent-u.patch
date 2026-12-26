@@ -1,0 +1,489 @@
+From 6218d7abf947ff0306e0f9594064bf6a7647e041 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:33:31 +0100
+Subject: [PATCH 07/36] Textures: read on first use, dropped by least recent
+ use above 3 MB; vclip frames as well
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp |  10 ++-
+ Descent3/init.cpp         |   2 +
+ Descent3/scout_tour.cpp   |   6 ++
+ Descent3/vclip.cpp        | 144 ++++++++++++++++++++++----------------
+ bitmap/bitmain.cpp        |  89 +++++++++++++++++++++--
+ lib/bitmap.h              |  19 ++++-
+ renderer/scout.cpp        |   3 +
+ 7 files changed, 203 insertions(+), 70 deletions(-)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 6945c4b..a8112b5 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1212,6 +1212,7 @@ bool GameSequencer() {
+         Descent->defer();
+         scout_tour_hook = scout_tour_step;
+         scout_game_frame(GameFrame);
++        bm_StoreFrame();
+       }
+       break;
+ 
+@@ -2146,10 +2147,15 @@ void PageInLevelTexture(int id) {
+   if (Dedicated_server)
+     return;
+ 
+-  TouchTexture(id);
++  // The pixels are read when the renderer first needs them (the bitmap store).  A vclip needs its list of frames.
++  if (GameTextures[id].flags & TF_ANIMATED)
++    TouchTexture(id);
++  if (Bitmap_store_limit < 0)
++    TouchTexture(id);
+ 
+   // Upload all these textures to the card
+-  if (GameTextures[id].flags & TF_ANIMATED) {
++  if (Bitmap_store_limit >= 0) {
++  } else if (GameTextures[id].flags & TF_ANIMATED) {
+     vclip *vc = &GameVClips[GameTextures[id].bm_handle];
+     for (int i = 0; i < vc->num_frames; i++) {
+       if (!(GameTextures[id].flags & TF_PROCEDURAL) && !(GameTextures[id].flags & TF_SPECULAR))
+diff --git a/Descent3/init.cpp b/Descent3/init.cpp
+index ec264ae..9ff1375 100644
+--- a/Descent3/init.cpp
++++ b/Descent3/init.cpp
+@@ -1074,6 +1074,8 @@ void PreInitD3Systems() {
+     Mem_low_memory_mode = false;
+     Mem_superlow_memory_mode = false;
+   }
++  if (int arg = FindArg("-texstore")) // limit of the bitmap store in kB, -1: none
++    Bitmap_store_limit = atoi(GetArg(arg + 1)) < 0 ? -1 : atoi(GetArg(arg + 1)) * 1000;
+   // For the client and the server, this turns off the bitmap exchange system.
+   if (FindArg("-nomultibmp"))
+     Use_file_xfer = 0;
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 532f22e..5fdef05 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -9,6 +9,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "bitmap.h"
+ #include "scout.h"
+ #include "config.h"
+ #include "gamecinematics.h"
+@@ -195,6 +196,11 @@ void scout_tour_step(long game_frame) {
+                 (unsigned)o.flags, (double)o.pos.x(), (double)o.pos.y(), (double)o.pos.z(), o.shields);
+       }
+     }
++    static int pageins, pagein_bytes;
++    fprintf(f, "B %ld store %d pageins %d bytes %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
++            Bitmap_store_pagein_bytes - pagein_bytes);
++    pageins = Bitmap_store_pageins;
++    pagein_bytes = Bitmap_store_pagein_bytes;
+     fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
+   }
+   if (per < 0) {
+diff --git a/Descent3/vclip.cpp b/Descent3/vclip.cpp
+index a8f34f8..6138940 100644
+--- a/Descent3/vclip.cpp
++++ b/Descent3/vclip.cpp
+@@ -188,11 +188,14 @@ void FreeAllVClips() {
+   }
+ }
+ 
++static int ReadVClipFrameAgain(const char *file, uint32_t offset);
++
+ // Simply sets all vclips to unused
+ void InitVClips() {
+   for (int i = 0; i < MAX_VCLIPS; i++)
+     GameVClips[i].used = 0;
+ 
++  Bitmap_vclip_reader = ReadVClipFrameAgain;
+   atexit(FreeAllVClips);
+ }
+ 
+@@ -279,6 +282,81 @@ int SaveVClip(const std::filesystem::path& filename, int num) {
+ }
+ 
+ extern int Low_vidmem;
++// Reads one frame of a vclip from an open file, at the size that the vclip wants
++static int ReadVClipFrame(CFILE *infile, int mipped, int texture_size) {
++  int n = bm_AllocLoadBitmap(infile, mipped);
++
++  ASSERT(n > 0);
++
++  int w, h;
++
++  if (texture_size == NORMAL_TEXTURE) {
++    w = TEXTURE_WIDTH;
++    h = TEXTURE_HEIGHT;
++
++#ifndef EDITOR
++    if (Mem_low_memory_mode || Low_vidmem)
++    {
++      w = TEXTURE_WIDTH / 2;
++      h = TEXTURE_HEIGHT / 2;
++    }
++#endif
++  } else if (texture_size == SMALL_TEXTURE) {
++    // Make small textures a quarter of the size of normal textures
++    w = TEXTURE_WIDTH / 2;
++    h = TEXTURE_HEIGHT / 2;
++
++#ifndef EDITOR
++    if (Mem_low_memory_mode || Low_vidmem)
++    {
++      w = TEXTURE_WIDTH / 4;
++      h = TEXTURE_HEIGHT / 4;
++    }
++#endif
++  } else if (texture_size == TINY_TEXTURE) {
++    // Make these tinys an eigth of the size of normal textures
++    w = TEXTURE_WIDTH / 4;
++    h = TEXTURE_HEIGHT / 4;
++  } else if (texture_size == HUGE_TEXTURE) {
++    // Make these tinys an eigth of the size of normal textures
++    w = TEXTURE_WIDTH * 2;
++    h = TEXTURE_HEIGHT * 2;
++  } else {
++    w = bm_w(n, 0);
++    h = bm_h(n, 0);
++  }
++
++  // If differing size, resize!
++  if (w != bm_w(n, 0) || h != bm_h(n, 0)) {
++    int dest_bm;
++
++    dest_bm = bm_AllocBitmap(w, h, mipped * ((w * h * 2) / 3));
++    ASSERT(dest_bm >= 0);
++    if (mipped)
++      GameBitmaps[dest_bm].flags |= BF_MIPMAPPED;
++    GameBitmaps[dest_bm].format = GameBitmaps[n].format;
++
++    bm_ScaleBitmapToBitmap(dest_bm, n);
++    strcpy(GameBitmaps[dest_bm].name, GameBitmaps[n].name);
++    bm_FreeBitmap(n);
++
++    n = dest_bm;
++  }
++  return n;
++}
++
++// For the bitmap store: reads a frame again
++static int ReadVClipFrameAgain(const char *file, uint32_t offset) {
++  int vcnum = FindVClipName(file);
++  CFILE *infile = vcnum < 0 ? nullptr : cfopen(file, "rb");
++  if (!infile)
++    return -1;
++  cfseek(infile, offset, SEEK_SET);
++  int n = ReadVClipFrame(infile, (GameVClips[vcnum].flags & VCF_WANTS_MIPPED) ? 1 : 0, GameVClips[vcnum].target_size);
++  cfclose(infile);
++  return n;
++}
++
+ // Pages in a vclip if it needs to be
+ void PageInVClip(int vcnum) {
+   ASSERT(GameVClips[vcnum].used);
+@@ -335,67 +413,15 @@ void PageInVClip(int vcnum) {
+   }
+ 
+   for (int i = 0; i < vc->num_frames; i++) {
+-    int n = bm_AllocLoadBitmap(infile, mipped);
+-
+-    ASSERT(n > 0);
+-
+-    int w, h;
+-
+-    if (texture_size == NORMAL_TEXTURE) {
+-      w = TEXTURE_WIDTH;
+-      h = TEXTURE_HEIGHT;
+-
+-#ifndef EDITOR
+-      if (Mem_low_memory_mode || Low_vidmem)
+-      {
+-        w = TEXTURE_WIDTH / 2;
+-        h = TEXTURE_HEIGHT / 2;
+-      }
+-#endif
+-    } else if (texture_size == SMALL_TEXTURE) {
+-      // Make small textures a quarter of the size of normal textures
+-      w = TEXTURE_WIDTH / 2;
+-      h = TEXTURE_HEIGHT / 2;
+-
+-#ifndef EDITOR
+-      if (Mem_low_memory_mode || Low_vidmem)
+-      {
+-        w = TEXTURE_WIDTH / 4;
+-        h = TEXTURE_HEIGHT / 4;
+-      }
+-#endif
+-    } else if (texture_size == TINY_TEXTURE) {
+-      // Make these tinys an eigth of the size of normal textures
+-      w = TEXTURE_WIDTH / 4;
+-      h = TEXTURE_HEIGHT / 4;
+-    } else if (texture_size == HUGE_TEXTURE) {
+-      // Make these tinys an eigth of the size of normal textures
+-      w = TEXTURE_WIDTH * 2;
+-      h = TEXTURE_HEIGHT * 2;
+-    } else {
+-      w = bm_w(n, 0);
+-      h = bm_h(n, 0);
+-    }
+-
+-    // If differing size, resize!
+-    if (w != bm_w(n, 0) || h != bm_h(n, 0)) {
+-      int dest_bm;
+-
+-      dest_bm = bm_AllocBitmap(w, h, mipped * ((w * h * 2) / 3));
+-      ASSERT(dest_bm >= 0);
+-      if (mipped)
+-        GameBitmaps[dest_bm].flags |= BF_MIPMAPPED;
+-      GameBitmaps[dest_bm].format = GameBitmaps[n].format;
+-
+-      bm_ScaleBitmapToBitmap(dest_bm, n);
+-      strcpy(GameBitmaps[dest_bm].name, GameBitmaps[n].name);
+-      bm_FreeBitmap(n);
+-
+-      n = dest_bm;
+-    }
+-
++    uint32_t offset = cftell(infile);
++    int n = ReadVClipFrame(infile, mipped, texture_size);
+     ASSERT(n >= 0);
+     vc->frames[i] = n; // assign frame to bitmap
++    // The bitmap store may drop the pixels and read them again
++    GameBitmaps[n].src_file = vc->name;
++    GameBitmaps[n].src_offset = offset;
++    bm_StoreAdd(n);
++    bm_StoreFrame();
+   }
+ 
+   cfclose(infile);
+diff --git a/bitmap/bitmain.cpp b/bitmap/bitmain.cpp
+index fb0dc35..27fc517 100644
+--- a/bitmap/bitmain.cpp
++++ b/bitmap/bitmain.cpp
+@@ -600,6 +600,55 @@ void bm_FreeBitmap(int handle) {
+     bm_FreeBitmapMain(handle);
+   }
+ }
++// The bitmap store.  Pixels that came from a file are read on first use and dropped again, least recent use first, when
++// all of them together pass the limit.  A bitmap that was used since the last bm_StoreFrame() stays, so a pointer from
++// bm_data() is good until then.
++int Bitmap_store_limit = 3000000;
++int Bitmap_store_bytes = 0;
++int Bitmap_store_pageins = 0, Bitmap_store_pagein_bytes = 0;
++int (*Bitmap_vclip_reader)(const char *file, uint32_t offset) = nullptr;
++static uint16_t Bitmap_epoch = 1;
++
++static int bm_StoreSize(int handle) {
++  int size = GameBitmaps[handle].width * GameBitmaps[handle].height * 2;
++  if (GameBitmaps[handle].flags & BF_MIPMAPPED)
++    size += size / 3;
++  return size + 2;
++}
++
++static void bm_StoreTrim() {
++  while (Bitmap_store_limit >= 0 && Bitmap_store_bytes > Bitmap_store_limit) {
++    int best = -1, best_age = 0;
++    for (int i = 0; i < MAX_BITMAPS; i++) {
++      const bms_bitmap &b = GameBitmaps[i];
++      if (!b.used || (b.flags & (BF_PAGED | BF_NOT_RESIDENT)) != BF_PAGED)
++        continue;
++      int age = (uint16_t)(Bitmap_epoch - b.last_use);
++      if (age > best_age) {
++        best = i;
++        best_age = age;
++      }
++    }
++    if (best < 0)
++      return; // all in use now
++    bm_FreeBitmapData(best);
++  }
++}
++
++void bm_StoreFrame() {
++  if (++Bitmap_epoch == 0)
++    Bitmap_epoch = 1;
++  bm_StoreTrim();
++}
++
++void bm_StoreAdd(int handle) {
++  if (GameBitmaps[handle].flags & (BF_PAGED | BF_NOT_RESIDENT))
++    return;
++  GameBitmaps[handle].flags |= BF_PAGED;
++  GameBitmaps[handle].last_use = Bitmap_epoch;
++  Bitmap_store_bytes += bm_StoreSize(handle);
++}
++
+ //	simply frees up a bitmap
+ void bm_FreeBitmapData(int handle) {
+   if (GameBitmaps[handle].data16 != nullptr && !(GameBitmaps[handle].flags & BF_NOT_RESIDENT)) {
+@@ -610,6 +659,11 @@ void bm_FreeBitmapData(int handle) {
+         Bitmap_memory_used -= (mem_used / 3);
+     }
+     mem_free(GameBitmaps[handle].data16);
++    if (GameBitmaps[handle].flags & BF_PAGED) {
++      Bitmap_store_bytes -= bm_StoreSize(handle);
++      GameBitmaps[handle].flags &= ~BF_PAGED;
++      GameBitmaps[handle].flags |= BF_KNOWN;
++    }
+   }
+   GameBitmaps[handle].cache_slot = -1;
+   GameBitmaps[handle].flags |= BF_NOT_RESIDENT;
+@@ -1061,9 +1115,24 @@ int bm_SaveBitmap(CFILE *fp, int handle) {
+ // Makes sure a bitmap is in memory...if not it attempts to page it in
+ int bm_MakeBitmapResident(int handle) {
+   if (GameBitmaps[handle].flags & BF_NOT_RESIDENT) {
+-    if (bm_page_in_file(handle) > 0) // DAJ -1FIX
++    int ok;
++    if (GameBitmaps[handle].src_file) {
++      int n = Bitmap_vclip_reader(GameBitmaps[handle].src_file, GameBitmaps[handle].src_offset);
++      ok = n > 0;
++      if (ok) {
++        GameBitmaps[handle].data16 = GameBitmaps[n].data16;
++        GameBitmaps[n].data16 = nullptr;
++        bm_FreeBitmap(n);
++      }
++    } else
++      ok = bm_page_in_file(handle);
++    if (ok > 0) // DAJ -1FIX
+     {
+-      GameBitmaps[handle].flags &= ~BF_NOT_RESIDENT;
++      GameBitmaps[handle].flags &= ~(BF_NOT_RESIDENT | BF_PAGED);
++      bm_StoreAdd(handle);
++      Bitmap_store_pageins++;
++      Bitmap_store_pagein_bytes += bm_StoreSize(handle);
++      bm_StoreTrim();
+       GameBitmaps[handle].flags |= BF_CHANGED | BF_BRAND_NEW;
+     } else {
+       LOG_ERROR.printf("Error paging in bitmap %s!", GameBitmaps[handle].name);
+@@ -1109,7 +1178,7 @@ int bm_w(int handle, int miplevel) {
+     Int3();
+     return -1;
+   }
+-  if (GameBitmaps[handle].flags & BF_NOT_RESIDENT)
++  if ((GameBitmaps[handle].flags & (BF_NOT_RESIDENT | BF_KNOWN)) == BF_NOT_RESIDENT)
+     if (!bm_MakeBitmapResident(handle))
+       return 0;
+   if (!(GameBitmaps[handle].flags & BF_MIPMAPPED))
+@@ -1126,7 +1195,7 @@ int bm_h(int handle, int miplevel) {
+     return -1;
+   }
+   // If this bitmap is not page in, do so!
+-  if (GameBitmaps[handle].flags & BF_NOT_RESIDENT)
++  if ((GameBitmaps[handle].flags & (BF_NOT_RESIDENT | BF_KNOWN)) == BF_NOT_RESIDENT)
+     if (!bm_MakeBitmapResident(handle))
+       return 0;
+   if (!(GameBitmaps[handle].flags & BF_MIPMAPPED))
+@@ -1147,7 +1216,7 @@ int bm_miplevels(int handle) {
+     return GameBitmaps[handle].mip_levels;
+ 
+   // If this bitmap is not page in, do so!
+-  if (GameBitmaps[handle].flags & BF_NOT_RESIDENT)
++  if ((GameBitmaps[handle].flags & (BF_NOT_RESIDENT | BF_KNOWN)) == BF_NOT_RESIDENT)
+     if (!bm_MakeBitmapResident(handle))
+       return 0;
+   if (GameBitmaps[handle].flags & BF_MIPMAPPED) {
+@@ -1166,7 +1235,7 @@ int bm_mipped(int handle) {
+     return -1;
+   }
+   // If this bitmap is not page in, do so!
+-  if (GameBitmaps[handle].flags & BF_NOT_RESIDENT)
++  if ((GameBitmaps[handle].flags & (BF_NOT_RESIDENT | BF_KNOWN)) == BF_NOT_RESIDENT)
+     if (!bm_MakeBitmapResident(handle))
+       return 0;
+   if (GameBitmaps[handle].flags & BF_MIPMAPPED)
+@@ -1187,6 +1256,7 @@ uint16_t *bm_data(int handle, int miplevel) {
+     if (!bm_MakeBitmapResident(handle))
+       return nullptr;
+ 
++  GameBitmaps[handle].last_use = Bitmap_epoch;
+   d = GameBitmaps[handle].data16;
+   for (i = 0; i < miplevel; i++) {
+     d += (GameBitmaps[handle].width >> i) * (GameBitmaps[handle].height >> i);
+@@ -1531,6 +1601,11 @@ void bm_ChangeSize(int handle, int new_w, int new_h) {
+ 
+   bm_ScaleBitmapToBitmap(n, handle);
+   Bitmap_memory_used -= mem_used + (mipped * (mem_used / 3));
++  bm_data(handle, 0);
++  if (GameBitmaps[handle].flags & BF_PAGED) {
++    Bitmap_store_bytes -= bm_StoreSize(handle);
++    GameBitmaps[handle].flags &= ~BF_PAGED;
++  }
+   mem_free(GameBitmaps[handle].data16);
+   GameBitmaps[handle].data16 = GameBitmaps[n].data16;
+   GameBitmaps[handle].width = new_w;
+@@ -1544,7 +1619,7 @@ int bm_format(int handle) {
+     Int3();
+     return -1;
+   }
+-  if (GameBitmaps[handle].flags & BF_NOT_RESIDENT)
++  if ((GameBitmaps[handle].flags & (BF_NOT_RESIDENT | BF_KNOWN)) == BF_NOT_RESIDENT)
+     if (!bm_MakeBitmapResident(handle))
+       return 0;
+   return (GameBitmaps[handle].format);
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index b5ae09f..e7619c3 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -47,6 +47,8 @@
+ #define BF_WANTS_4444 32    // Read data as 4444 when this bitmap is paged in
+ #define BF_BRAND_NEW 64     // This bitmap was just allocated and hasn't been to the video card
+ #define BF_COMPRESSABLE 128 // This bitmap is compressable for 3dhardware that supports it
++#define BF_PAGED 256        // The pixels came from a file and can be read again: the bitmap store may drop them
++#define BF_KNOWN 512        // Not resident, but size, format and mip levels are known
+ 
+ // Bitmap priorities
+ #define BITMAP_FORMAT_STANDARD 0
+@@ -60,9 +62,12 @@ struct bms_bitmap {
+ 
+   int16_t cache_slot; // For use by the rendering lib
+   uint8_t mip_levels;
+-  uint8_t flags;
+-
+   uint8_t format;               // See bitmap format types above
++  uint16_t flags;
++
++  uint16_t last_use;            // Epoch of the last bm_data() (see "The bitmap store" in bitmain.cpp)
++  uint32_t src_offset;          // Place in src_file, for a frame of a vclip
++  const char *src_file;         // The vclip file that holds this bitmap, or nullptr: a file with the bitmap's own name
+   char name[BITMAP_NAME_LEN]; // Whats the name of this bitmap? (ie SteelWall)
+ };
+ 
+@@ -74,6 +79,16 @@ struct chunked_bitmap {
+ extern bms_bitmap GameBitmaps[MAX_BITMAPS];
+ extern uint32_t Bitmap_memory_used;
+ 
++// The bitmap store (bitmain.cpp): pixels of paged bitmaps, dropped by least recent use above a limit.
++extern int Bitmap_store_limit;          // bytes; -1: no limit
++extern int Bitmap_store_bytes;          // resident pixels of paged bitmaps
++extern int Bitmap_store_pageins, Bitmap_store_pagein_bytes;
++void bm_StoreFrame();                   // Start of a frame, or a point in a load where no pixel pointer is held
++void bm_StoreAdd(int handle);           // The pixels of this bitmap can be read again from now on
++// Reads one frame of a vclip again and returns it as a new bitmap (vclip.cpp)
++extern int (*Bitmap_vclip_reader)(const char *file, uint32_t offset);
++
++
+ // Sets all the bitmaps to unused
+ void bm_InitBitmaps();
+ // Frees up all memory used by bitmaps
+diff --git a/renderer/scout.cpp b/renderer/scout.cpp
+index 92ad2a6..a3ca79e 100644
+--- a/renderer/scout.cpp
++++ b/renderer/scout.cpp
+@@ -1,5 +1,6 @@
+ // Scout instrumentation for Descent 3 (tanmatsu-descent3). Not for a port.
+ #include "scout.h"
++#include "bitmap.h"
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -252,6 +253,8 @@ void scout_poly(const void *verts, int stride, int nv, int textures, int alpha_t
+ }
+ 
+ void scout_bind(int slot, int handle, int lightmap) {
++  if (!lightmap)
++    bm_data(handle, 0); // a software renderer reads the pixels in every frame
+   bound[slot] = handle * 2 + lightmap;
+   scout_pic_bind(slot, handle, lightmap);
+ }

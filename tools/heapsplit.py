@@ -9,12 +9,13 @@ full = len(sys.argv) > 4
 base = None; end = 0; rows = []
 for l in open(dump):
     if l.startswith('#'):
-        if '/Descent3' in l and 'tmp' not in l:
+        if len(l.split()) > 6 and l.split()[6].endswith(('/build/Descent3', '.bin')):
             a = l[2:].split()[0].split('-')
             base = int(a[0], 16) if base is None else base
             end = max(end, int(a[1], 16))
         continue
     w = l.split(); rows.append((int(w[0]), int(w[1]), [int(x, 16) if x != '(nil)' else 0 for x in w[2:]]))
+if base is None: base, end = 0x8048000, 0x9000000  # not PIE
 addrs = sorted({x for r in rows for x in r[2] if base <= x < end})
 out = subprocess.run(['addr2line', '-f', '-C', '-s', '-e', exe], input='\n'.join(hex(x - 1 - (0 if base == 0x8048000 else base)) for x in addrs), capture_output=True, text=True).stdout.splitlines()
 name = {x: (out[2 * i].split('(')[0], out[2 * i + 1]) for i, x in enumerate(addrs)}

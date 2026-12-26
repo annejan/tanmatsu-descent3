@@ -1,6 +1,231 @@
+# Second scout, 2026-12-26: can the memory be cut enough?
+
+**Verdict: yes on the PC, for the whole campaign. All 15 campaign levels and both secret levels fit in the budget of 23.5 MB, with a save, a
+load and the tour in each. Level 1 needs at most 17.6 MB, the largest (level 8) 22.7 MB.** The first verdict (no-go on
+memory, below) is replaced by this section. **Speed is now the open question: a frame of level 8
+costs 3.6 times the instructions of level 1, an estimate of 105 to 232 ms on the badge before any pixel.** Nothing ran on a badge.
+
+MB is 10^6 bytes. **Measured** = counted in a run on the PC in 32 bits. **Estimate** = worked out from other figures.
+
+## The budget
+
+| Item | MB | From |
+|---|---|---|
+| PSRAM free at the engine's first turn, engine as a plugin in PSRAM | 27.07 | measured on the badge by tanmatsu-grim (NOTES.md) |
+| Two colour buffers 400x240, 16 bits | -0.38 | size |
+| Depth buffer, 16 bits | -0.19 | size |
+| Lists of triangles for a renderer on two cores | -0.5 | estimate |
+| Code of the scripts (all campaign modules are 1.0 MB, one level needs a part) | -0.4 | estimate |
+| Spare | -2.0 | the task |
+| **Left for the engine: heap, .data and .bss** | **23.5** | |
+
+The pixels of the textures are inside the engine's figure: the bitmap store of the engine is the texture cache.
+Grim's plugin area held an engine of about the size of this one (2.55 MB of RV32 text). The PC heap is an upper bound:
+Grim measured 19.15 MB on the badge where the PC counted 22.24.
+
+## The first figures, again in 32 bits
+
+`tools/build32.sh` builds upstream with `-m32`; `renderer/scout_heap.cpp` counts the engine's own blocks (not SDL's, not
+those of the GL driver's upload buffers). With 12.11 MB of static data, before any cut:
+
+| Level | First scout, RSS in 64 bits | Heap + static, highest in play | While loading | After a save and a load |
+|---|---|---|---|---|
+| 1 | 64.2 | 71.5 | 76.7 | 79.4 |
+| 4 | 90.3 | 101.8 | 118.5 (change from level 1) | not run |
+| 8 | 92.9 | 100.1 | 115.2 | 116.9 |
+
+The first figures were too low, not too high: RSS leaves out pages that were never touched, and a badge has no such pages.
+
+## The cuts
+
+One commit each in `patches/`, measured by `tools/check.sh` with fixed steps of 16 ms and one random seed: level 1 with
+tour, save, load, tour, change to level 4, tour; level 8 with tour, save, load, tour. Highest heap + static data, MB
+(`results/cuts.tsv`):
+
+| Cut | What | Static | 1 play | 1 load | 1 after save, load | 4 play | 8 play | 8 load | 8 after save, load |
+|---|---|---|---|---|---|---|---|---|---|
+| `base` | before the cuts | 12.11 | 71.49 | 76.68 | 79.37 | 101.82 | 100.09 | 115.21 | 116.88 |
+| `aabb` | Collision lists: computed for one room at a time, kept in one exact block per room | 12.11 | 71.46 | 70.18 | 71.62 | 101.75 | 100.00 | 98.02 | 99.24 |
+| `rooms` | Rooms: exact pool size, 16-bit texture coordinates | 12.11 | 61.84 | 60.39 | 61.83 | 78.01 | 77.22 | 75.23 | 76.46 |
+| `texpage` | Textures: read on first use, dropped by least recent use above 3 MB; vclip frames as well | 12.17 | 51.29 | 49.86 | 51.20 | 63.10 | 64.10 | 62.15 | 63.23 |
+| `sound` | Sound: samples read on first play, 1 MB kept; stream buffers of 0.19 s | 12.17 | 45.52 | 45.04 | 46.21 | 55.98 | 57.43 | 56.58 | 57.57 |
+| `terrain` | Terrain: normals computed from the heights, rotated points only for the cells and rooms of a frame | 10.71 | 38.43 | 37.54 | 39.12 | 48.91 | 50.12 | 49.07 | 50.31 |
+| `tables` | Lightmap, lightmap info and special face tables: memory for the entries in use; dynamic lightmaps in 256 kB | 8.96 | 35.23 | 34.34 | 35.96 | 46.47 | 48.01 | 46.97 | 48.20 |
+| `objtypes` | Object types: AI, weapon and animation data packed until the type is used | 8.97 | 35.24 | 34.35 | 35.97 | 43.50 | 48.02 | 46.98 | 48.21 |
+| `stat` | Scout: what a level holds | 8.97 | 35.24 | 34.35 | 35.97 | 43.50 | 48.02 | 46.98 | 48.21 |
+| `statics` | Static tables: sized to the level or allocated by need; network buffers for one player | 6.69 | 32.93 | 32.12 | 33.76 | 41.39 | 46.08 | 45.02 | 46.26 |
+| `halftex` | Textures: half as wide and high in memory | 6.69 | 32.95 | 31.32 | 33.78 | 41.43 | 46.12 | 44.22 | 46.39 |
+| `facebox` | Rooms: bounding boxes of faces in 16 bits | 6.69 | 32.73 | 31.10 | 33.56 | 40.91 | 45.60 | 43.70 | 45.87 |
+| `models` | Polygon models: 16-bit texture coordinates and vertex normals, alpha only where used, no stored face boxes | 6.69 | 32.24 | 30.61 | 33.07 | 40.13 | 44.65 | 42.75 | 44.92 |
+| `bsp` | BSP tree: nodes of a level in blocks, leaves shared | 6.69 | 32.24 | 30.61 | 33.07 | 40.13 | 43.83 | 41.92 | 44.10 |
+| `terrain2` | Terrain: 14 bytes a cell instead of 20 | 6.29 | 31.84 | 30.21 | 32.67 | 39.73 | 43.43 | 41.53 | 43.70 |
+| `lightmaps` | Lightmaps: read again from the level file, dropped by least recent use above 1 MB | 6.29 | 32.01 | 30.38 | 32.84 | 35.67 | 40.32 | 38.41 | 40.59 |
+| `tracklocks` | Track locks by need; scout: handles in use | 6.07 | 31.79 | 30.16 | 32.62 | 35.45 | 40.10 | 38.19 | 40.37 |
+| `objpack` | Object types: packed again after the tables are read and at level start | 6.07 | 28.36 | 26.68 | 29.14 | 35.02 | 36.78 | 34.75 | 37.06 |
+| `procs` | Procedural textures: bitmaps allocated on first use, freed with the level | 6.07 | 26.39 | 24.65 | 27.17 | 32.96 | 34.85 | 32.72 | 35.12 |
+| `hudbitmaps` | Bitmaps of their own files (HUD, icons) in the bitmap store; TelCom background only while it is open | 6.09 | 25.05 | 24.01 | 25.75 | 31.88 | 33.43 | 32.08 | 33.71 |
+| `vertalpha` | Rooms: no vertex alpha, which nothing draws; lightmap info: normal in 48 bits | 6.09 | 24.77 | 23.73 | 25.47 | 31.27 | 32.75 | 31.39 | 33.02 |
+| `lmtable` | Lightmap table: resetting the renderer no longer touches all entries; scout: tables of the OpenGL driver not counted | 6.09 | 22.46 | 21.42 | 23.15 | 28.96 | 30.44 | 29.08 | 30.71 |
+| `keyframes` | Model keyframes: matrices in 9 x 16 bits, axes of the first two only | 6.09 | 22.36 | 21.25 | 22.99 | 28.20 | 29.55 | 28.21 | 29.84 |
+| `modelstore` | Polygon models: dropped by least recent use above 1 MB, read again on the next use | 6.10 | 22.37 | 21.26 | 23.01 | 26.81 | 27.75 | 26.86 | 28.03 |
+| `hogindex` | Hog index: 12 bytes and the name for each file; read buffer of a music stream 4 kB | 6.10 | 22.02 | 21.03 | 22.71 | 26.45 | 27.38 | 26.57 | 27.73 |
+| `handles` | Handle tables: as many entries as the campaign uses; 1000 objects, 1500 visual effects | 5.34 | 20.87 | 19.89 | 21.57 | 25.31 | 26.24 | 25.42 | 26.55 |
+| `uvls` | Rooms: texture coordinates right after the vertex list of a face, no pointer to them | 5.34 | 20.80 | 19.81 | 21.49 | 25.14 | 26.06 | 25.25 | 26.37 |
+| `limits` | Stores: 1.5 MB of textures, 0.6 MB of lightmaps, 0.6 MB of samples | 5.34 | 18.95 | 18.16 | 19.19 | 22.86 | 24.00 | 23.37 | 23.97 |
+| `soundobjs` | Sound objects: memory for the most that were in use at once, up to the 3000 of the original | 5.28 | 18.97 | 18.12 | 19.20 | 22.98 | 24.17 | 23.54 | 24.15 |
+| `modeluv` | Models: a face with texture coordinates beyond 32 moves by whole textures | 5.28 | 18.97 | 18.12 | 19.21 | 22.98 | 24.17 | 23.54 | 24.15 |
+| `typefile` | Object types: put away in a work file, not in packed heap blocks | 5.30 | 17.66 | 16.80 | 17.88 | 21.69 | 22.92 | 22.25 | 22.91 |
+| `music` | Music streams: samples multiplied, no table of 256 kB for each stream | 5.30 | 17.13 | 16.80 | 17.62 | 21.17 | 22.39 | 21.99 | 22.65 |
+
+Which step of the task each row belongs to:
+1. Static tables, textures, sound: `texpage`, `sound`, `tables`, `statics`, `halftex`, `lightmaps`, `tracklocks`, `procs`,
+   `hudbitmaps`, `lmtable`, `hogindex`, `handles`, `limits`, `soundobjs`, `music`.
+2. Collision lists: `aabb` (one room at a time, one exact block a room) and `bsp`.
+3. Room geometry: `rooms`, `facebox`, `vertalpha`, `uvls`.
+4. Terrain: `terrain`, `terrain2`. The 256x256 cells stay, at 14 bytes a cell; normals are computed, rotated points
+   exist only for the cells in view.
+5. Object types: `objtypes`, `objpack`, `typefile`: the AI, weapon and animation data of a type is in a work file until a
+   level uses the type. Models: `models`, `keyframes`, `modelstore`, `modeluv`.
+
+Steps 1 to 5 were enough, so step 6 (rooms streamed from the card) is not needed.
+
+## All levels with every cut
+
+Load, tour (every 16th view, shots at every 5th), save, load the save, 30 frames (`tools/all.sh`, `results/campaign.tsv`).
+Highest heap + static data, MB:
+
+| Level | Play | Load | Save | After load | Highest | Model reads a frame | Texture reads a frame |
+|---|---|---|---|---|---|---|---|
+| 1 | 16.92 | 16.80 | 16.71 | 17.63 | **17.63** | 0.00 in 0% of frames | 0.29 (1.9 kB, worst 317 kB) |
+| 2 | 18.95 | 18.42 | 19.03 | 19.62 | **19.62** | 0.78 in 3% of frames | 0.44 (2.9 kB, worst 295 kB) |
+| 3 | 19.69 | 19.31 | 19.55 | 20.45 | **20.45** | 0.78 in 4% of frames | 0.40 (3.1 kB, worst 278 kB) |
+| 4 | 20.68 | 20.41 | 20.75 | 21.62 | **21.62** | 1.34 in 6% of frames | 0.57 (4.0 kB, worst 180 kB) |
+| 5 | 16.65 | 16.72 | 16.49 | 17.07 | **17.07** | 0.09 in 1% of frames | 0.32 (2.0 kB, worst 249 kB) |
+| 6 | 16.54 | 16.64 | 16.40 | 17.20 | **17.20** | 0.73 in 5% of frames | 0.31 (1.8 kB, worst 205 kB) |
+| 7 | 17.44 | 17.28 | 17.56 | 18.15 | **18.15** | 0.76 in 5% of frames | 0.36 (2.3 kB, worst 339 kB) |
+| 8 | 21.85 | 21.98 | 21.98 | 22.68 | **22.68** | 1.63 in 14% of frames | 0.66 (3.8 kB, worst 199 kB) |
+| 9 | 17.92 | 17.50 | 17.93 | 18.50 | **18.50** | 0.71 in 2% of frames | 0.38 (1.9 kB, worst 287 kB) |
+| 10 | 17.45 | 17.35 | 17.74 | 18.06 | **18.06** | 1.44 in 9% of frames | 0.55 (3.2 kB, worst 331 kB) |
+| 11 | 18.49 | 18.34 | 18.56 | 19.21 | **19.21** | 0.48 in 2% of frames | 0.26 (1.4 kB, worst 316 kB) |
+| 12 | 19.59 | 19.09 | 19.54 | 20.10 | **20.10** | 1.27 in 8% of frames | 0.46 (2.2 kB, worst 240 kB) |
+| 13 | 21.49 | 21.48 | 22.05 | 22.34 | **22.34** | 1.41 in 10% of frames | 0.31 (1.8 kB, worst 549 kB) |
+| 14 | 17.63 | 16.72 | 17.22 | 17.75 | **17.75** | 0.63 in 4% of frames | 0.35 (2.0 kB, worst 604 kB) |
+| 15 | 22.00 | 21.05 | 21.90 | 22.49 | **22.49** | 1.68 in 16% of frames | 0.81 (4.6 kB, worst 231 kB) |
+| 16 | 13.73 | 14.06 | 14.14 | 14.69 | **14.69** | 0.88 in 6% of frames | 0.54 (2.9 kB, worst 153 kB) |
+| 17 | 16.56 | 15.73 | 16.51 | 17.09 | **17.09** | 0.00 in 0% of frames | 0.33 (1.7 kB, worst 180 kB) |
+
+**All 17 levels (15 of 15 in the campaign, and the two extra ones) fit in 23.5 MB.** The numbers 16 and 17 are the two extra levels of the mission file, taken to be the secret ones.
+
+Changes between large levels: 13 to 8 to 15 and 4 to 13 to 4, each with a save and a load in the middle, reach **22.90 MB**. That is the
+highest figure of the round: level 8 after a load, when level 13 was played before it. It leaves 0.6 MB of the budget and the 2 MB spare.
+
+## What differs in the game
+
+Compared frame by frame (hash of all objects, the clock and the random numbers; hash of all polygons; pictures):
+
+- State equal in every frame for the cuts up to `halftex`, and again for all cuts after `keyframes` on all 17 levels
+  (against the state at `keyframes`, `tools/all.sh`).
+- `facebox`: state differs in 246 of 2,176 frames, all in level 4, from frame 1,930; no polygon and no picture differs there.
+  In level 8 three of 70 pictures differ in 0.003% of the pixels. Boxes are rounded outwards by up to 1/8 unit, so a light or a
+  collision test can take one face more.
+- `keyframes` (angles of the model parts in 16 bits): state differs from frame 397 in level 1 and from frame 57 in level 8: after
+  that the robots' game runs another way. The likely cause is a gun or part position that is rounded (not traced). 1.9% and 0.8% of the pixels differ, 0.3% and 0.5% by more than 16.
+  So for this one cut the comparison shows no crash and like pictures, not an equal game.
+- `rooms` (texture coordinates in 16 bits): 0.75% (level 1) and 0.94% (level 8) of the pixels differ, 0.1% by more than 16.
+- `halftex` (textures at half size in memory): 40 to 45% of the pixels differ, 2 to 5% by more than 16. This is the one a player can
+  see. `-fulltex` keeps full size at 4 times the bytes.
+- Limits that a fight could meet, not met in the tours: 1,000 objects (highest seen 841), 1,500 visual effects (highest seen 873),
+  3,400 bitmaps (3,086), 1,000 models (987), 2,600 textures (2,556).
+- Saves of the changed engine are not saves of the original.
+
+Errors found and fixed on the way, for the reader who continues: the Thief robot's script reads fields that nobody set (an error of
+the original; the heap now starts as zeros); 512 sound objects refused 1,775 sounds; script modules refused to load after the size
+of an object changed (`CHECKSUM` in `CMakeLists.txt`); a model that was dropped and read again changed the size of its objects.
+
+## The price: reads from the card
+
+The stores hold 1.5 MB of textures, 0.6 MB of lightmaps, 0.6 MB of samples and 1 MB of models. In the tour, which jumps
+between views and so is worse than flying:
+
+the two last columns of the table above. The worst single frame reads 150 to 600 kB of textures. A model that comes back is also read whole.
+
+On the badge each read is a wait in the frame, unless a second task reads ahead. Not measured there. In level 1 no
+model comes back during play; levels 8 and 15 read 1.6 a frame, in 15% of the frames, so there the model store wants more of the spare memory.
+
+## Speed
+
+How the two rates were made (checked in both projects):
+
+- **4.0 ms for a million PC instructions** is PicoDrive: an emulator core in integer C, its hot data in internal RAM, 1.04 M
+  instructions and 4.0 ms (tanmatsu-picodrive NOTES.md).
+- **12.2 ms** is Grim Fandango's casino, build 1: 21.07 M instructions, 256 ms a turn, one core, debug build; 21% of it was `sqrt` in
+  double, 12% heap locks, 11% waiting. After those were fixed the docks ran 27.4 M instructions in 151 ms (5.5 ms a million)
+  standing and 185 ms (6.8) turning, from the turns a second in its NOTES.md; the division is mine.
+
+Instructions a frame of the game, measured with the processor's counter around the game frame, 32-bit build, the scout's own counting
+off, level started, 200 frames still, tour with every 8th view (`D3SCOUT_LIGHT=1 tools/run32.sh`, `G` lines):
+
+| Level | Before the cuts: median / mean / 90% | After the cuts: median / mean / 90% | Heap blocks asked for a frame, median |
+|---|---|---|---|
+| 1 | 4.96 / 6.13 / 10.1 M | 5.22 / 7.32 / 11.4 M | 553 |
+| 8 | 16.4 / 15.3 / 22.2 M | 19.0 / 18.4 / 30.5 M | 1,139 |
+
+- The first scout's 3.43 M was level 1 only. **Level 8 costs 3.6 times as much as level 1**, before and after the cuts. The profile is flat
+  (collision, model positions, vectors, strings), so no single fix takes it away.
+- The cuts cost 5% (level 1) and 16% (level 8) of the median, 20% of the mean, because pages come back.
+- The figures hold the GL front end and its strings, about a third in level 1 (first scout), which a software renderer does not do.
+
+Estimate for this CPU side on one core of the badge, before any pixel:
+
+| Level | 4.0 ms/M (PicoDrive) | 5.5 to 6.8 (Grim after its fixes) | 12.2 (Grim, first build) |
+|---|---|---|---|
+| 1, 5.2 M | 21 ms | 29 to 35 ms | 64 ms |
+| 8, 19.0 M | 76 ms | 105 to 129 ms | 232 ms |
+
+4.0 is not a rate for this code: it is a small loop from internal RAM. The middle column is the one to plan with. With the pixels on the
+second core, that gives at most about 28 to 34 frames a second in level 1 for the game side, so the first scout's 12 to 20 for the whole can
+still hold there, and **8 to 9 frames a second in level 8, 4 to 5 at the first build's rate**. The first scout's "not a problem" is wrong for the
+large levels.
+
+## Rooms from the card: not needed, what it would take
+
+Read in the code, not built. All faces of all rooms are used through `Rooms[i].faces` in about 30 files (render, BOA, bsp, room,
+findintersection, LoadLevel, lighting, collide, scripts). Physics needs the rooms that a ray crosses (61 calls of
+`fvi_FindIntersection`), so a robot far away brings its room in. AI paths need only portals and path points, visibility only the
+BOA tables: those would stay. Saves write changed textures of faces (`gamesave.cpp`, `loadstate.cpp`), which would need a list of
+changes for each room. The gain is at most 3 to 3.5 MB of the 4 MB of rooms in the largest levels, for two to four weeks of work
+(estimate). It is the reserve if the badge shows less free memory than 27 MB.
+
+## Measured, estimated, not tested
+
+- Measured on the PC: every heap figure, the comparisons, the reads, the instruction counts.
+- Estimated: the budget lines marked so, all times on the badge.
+- Not tested: anything on a badge; play by a person; fights longer than the tour's shots; the opening films, the briefing (TelCom)
+  and the menus after the cuts; sound by ear; multiplayer (its buffers were cut to one player); the Mercenary levels; largest free
+  block and fragmentation on the badge; a lock between the mixer and the sound store, which a port with a mixer task needs.
+
+## Verdict on a port
+
+Memory: go, for the whole campaign, with 0.6 MB left above the 2 MB spare in the worst case seen. Speed: open. Level 1 should play, the large
+levels are slow by the estimate above, and that is now the point that decides. The next step is small and answers it: the engine with the null
+renderer on the badge, levels 1 and 8, milliseconds for a game frame and free PSRAM. Write the software renderer only if level 8 is under
+about 80 ms there or the profile on the badge shows a way to it.
+
+## New files
+
+- `patches/`: the branch `memory-cuts` of `upstream/`, on `f139fdd`. `results/*.tsv`: the tables.
+- `tools/build32.sh`, `run32.sh`, `check.sh`, `all.sh`: build, one run, one cut measured, all levels. `cmprun.py`, `cmplog.sh`: two runs
+  compared by game and by log. `pagein.sh`, `levels.py`, `heapsplit.py`: reads, rooms, heap. `try.sh`, `cut.sh`,
+  `syntax.sh`: helpers of this round.
+- `gamedata/d3-linux.hog` links to the scripts of the 32-bit build.
+
+---
+
+(The first scout, 2026-12-25. Its verdict on memory is out of date.)
+
 # Scout: Descent 3 on the Tanmatsu
 
-**Verdict: no-go as a port now. Memory decides it, and only memory.**
+**Verdict of 2026-12-25 (out of date, see above): no-go as a port now. Memory decides it, and only memory.**
 The engine holds 64 MB with the first level loaded and 77 to 93 MB with levels 2, 3, 4, 8 and 15 (measured, anonymous
 RSS on the PC); the badge has about 25 MB. With its smallest level (the training mission) and every low-memory
 switch it still holds 34 MB (measured).

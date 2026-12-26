@@ -1,0 +1,43 @@
+From 7b5eb3dae143d1bb92947d6da61ef2e2dbb8b44c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:11:22 +0100
+Subject: [PATCH 21/36] Object types: packed again after the tables are read
+ and at level start
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp | 1 +
+ manage/manage.cpp         | 2 ++
+ 2 files changed, 3 insertions(+)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 9073a38..0c1327e 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -2577,5 +2577,6 @@ void PageInAllData() {
+       continue;
+     }
+   }
++  PackObjectInfo(); // until a robot or a weapon of the type needs them
+   LoadLevelProgress(LOAD_PROGRESS_PREPARE, 0);
+ }
+diff --git a/manage/manage.cpp b/manage/manage.cpp
+index 3c717ca..0a13c44 100644
+--- a/manage/manage.cpp
++++ b/manage/manage.cpp
+@@ -453,6 +453,7 @@
+ #include "shippage.h"
+ #include "weaponpage.h"
+ #include "gamefilepage.h"
++#include "objinfo.h"
+ #include "log.h"
+ #include "object.h"
+ #include "ddio.h"
+@@ -659,6 +660,7 @@ int mng_LoadTableFiles(int show_progress) {
+ #endif
+   }
+   RemapEverything();
++  PackObjectInfo(); // the remapping looked at all of them
+ 
+   if (!ret1 || !ret2)
+     return 0;

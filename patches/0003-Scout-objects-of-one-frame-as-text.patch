@@ -1,0 +1,33 @@
+From df5e1f0190287f5f001c76ff30708795ebde7346 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:28:46 +0100
+Subject: [PATCH 03/36] Scout: objects of one frame as text
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/scout_tour.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 900bb1f..532f22e 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -185,7 +185,18 @@ void scout_tour_step(long game_frame) {
+     }
+   }
+   if (FILE *f = scout_log_file())
++  {
++    static long dump = getenv("D3SCOUT_DUMPSTATE") ? atol(getenv("D3SCOUT_DUMPSTATE")) : -1;
++    if (game_frame == dump) {
++      fprintf(f, "O gametime %.6f rand %d\n", Gametime, (int)ps_holdrand);
++      for (int i = 0; i <= Highest_object_index; i++) {
++        const object &o = Objects[i];
++        fprintf(f, "O %d type %d id %d room %d flags %x pos %.4f %.4f %.4f shields %.3f\n", i, o.type, o.id, o.roomnum,
++                (unsigned)o.flags, (double)o.pos.x(), (double)o.pos.y(), (double)o.pos.z(), o.shields);
++      }
++    }
+     fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
++  }
+   if (per < 0) {
+     const char *t = getenv("D3SCOUT_TOUR");
+     per = t ? atoi(t) : 0;

@@ -1,0 +1,118 @@
+From 5a470464e8d0f84c740a2105bc3855e9ee7f5393 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:32:06 +0100
+Subject: [PATCH 06/36] Rooms: exact pool size, 16-bit texture coordinates
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/LoadLevel.cpp   | 24 ++++++++++++++++++++++--
+ Descent3/room.cpp        | 12 +++++++-----
+ Descent3/room_external.h | 26 ++++++++++++++++++++++++--
+ 3 files changed, 53 insertions(+), 9 deletions(-)
+
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index f483a7d..6717dd2 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -1960,10 +1960,12 @@ int ReadFace(CFILE *ifile, face *fp, int version) {
+ 
+   // Read uvls, and adjust alpha settings
+   int alphaed = 0;
++  float us[MAX_VERTS_PER_FACE], vs[MAX_VERTS_PER_FACE];
++  ASSERT(nverts <= MAX_VERTS_PER_FACE);
+ 
+   for (i = 0; i < fp->num_verts; i++) {
+-    fp->face_uvls[i].u = cf_ReadFloat(ifile);
+-    fp->face_uvls[i].v = cf_ReadFloat(ifile);
++    us[i] = cf_ReadFloat(ifile);
++    vs[i] = cf_ReadFloat(ifile);
+ 
+     if (version < 56) {
+       // Read old lrgb stuff
+@@ -1985,6 +1987,24 @@ int ReadFace(CFILE *ifile, face *fp, int version) {
+       alphaed = 1;
+   }
+ 
++  // Move the coordinates by a whole number of textures, so that they fit in 16 bits.  Textures repeat, so the picture
++  // is the same.
++  for (float *c : {us, vs}) {
++    float lo = c[0], hi = c[0];
++    for (i = 1; i < fp->num_verts; i++) {
++      lo = std::min(lo, c[i]);
++      hi = std::max(hi, c[i]);
++    }
++    float base = floorf((lo + hi) / 2);
++    if (hi - base > 31.9f || lo - base < -31.9f)
++      LOG_WARNING.printf("Face with a texture range of %.1f to %.1f: clamped", lo, hi);
++    for (i = 0; i < fp->num_verts; i++)
++      if (c == us)
++        fp->face_uvls[i].u = c[i] - base;
++      else
++        fp->face_uvls[i].v = c[i] - base;
++  }
++
+   // Read flags
+   if (version < 27)
+     fp->flags = cf_ReadByte(ifile);
+diff --git a/Descent3/room.cpp b/Descent3/room.cpp
+index 7c2f690..896d6c1 100644
+--- a/Descent3/room.cpp
++++ b/Descent3/room.cpp
+@@ -487,12 +487,14 @@ void RoomMemInit(int nverts, int nfaces, int nfaceverts, int nportals) {
+   if (nverts == 0) // We don't know how much mem the room will use, so do the old way
+     return;
+ 
++  // The exact size.  RoomMemAlloc() rounds up to the alignment of the type only, so the slack is that rounding: 2 bytes
++  // before each list of 32-bit members, that is once a room for faces, verts and portals.
+   size_t size = 0;
+-  size += nfaces * (sizeof(*Rooms[0].faces) + sizeof(std::max_align_t));
+-  size += nverts * (sizeof(*Rooms[0].verts) + sizeof(std::max_align_t));
+-  size += nportals * (sizeof(*Rooms[0].portals) + sizeof(std::max_align_t));
+-  size += nfaceverts * (sizeof(*Rooms[0].faces[0].face_verts) + sizeof(std::max_align_t) +
+-          sizeof(*Rooms[0].faces[0].face_uvls) + sizeof(std::max_align_t));
++  size += nfaces * sizeof(*Rooms[0].faces);
++  size += nverts * sizeof(*Rooms[0].verts);
++  size += nportals * sizeof(*Rooms[0].portals);
++  size += nfaceverts * (sizeof(*Rooms[0].faces[0].face_verts) + sizeof(*Rooms[0].faces[0].face_uvls));
++  size += MAX_ROOMS * 3 * sizeof(void *);
+ 
+   if (Room_mem_buf)
+     mem_free(Room_mem_buf);
+diff --git a/Descent3/room_external.h b/Descent3/room_external.h
+index 2bb1203..fb9a63d 100644
+--- a/Descent3/room_external.h
++++ b/Descent3/room_external.h
+@@ -128,9 +128,31 @@
+ // NOTE:  If you add a flag here, please check the function CopyFaceFlags()
+ 
+ // UVLs for room verts
++// 16-bit coordinates that read and write as float.
++// room_uv: -32 to 32 in steps of 1/1024 (an eighth of a texel of a 128 texel texture).  ReadFace() moves the coordinates
++// of a face by whole textures so that they fit.
++struct room_uv {
++  int16_t raw;
++  operator float() const { return raw * (1.0f / 1024); }
++  room_uv &operator=(float f) {
++    f = f * 1024 + (f < 0 ? -0.5f : 0.5f);
++    raw = f < -32768 ? -32768 : f > 32767 ? 32767 : (int16_t)f;
++    return *this;
++  }
++};
++// room_uv2: 0 to 1, for lightmaps
++struct room_uv2 {
++  uint16_t raw;
++  operator float() const { return raw * (1.0f / 65535); }
++  room_uv2 &operator=(float f) {
++    raw = f <= 0 ? 0 : f >= 1 ? 65535 : (uint16_t)(f * 65535 + 0.5f);
++    return *this;
++  }
++};
++
+ struct roomUVL {
+-  float u, v; // texture coordinates
+-  float u2, v2;
++  room_uv u, v; // texture coordinates
++  room_uv2 u2, v2;
+   uint8_t alpha; // alpha for this vertex
+ };
+ 

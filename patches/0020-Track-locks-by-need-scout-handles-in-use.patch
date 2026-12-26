@@ -1,0 +1,103 @@
+From 71f97b191ee639ee1e3d772fd14ddd32cff7857c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:00:43 +0100
+Subject: [PATCH 20/36] Track locks by need; scout: handles in use
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/scout_tour.cpp | 21 +++++++++++++++++++++
+ lib/manage.h            |  3 ++-
+ manage/manage.cpp       |  6 ++++--
+ 3 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 577db69..b831a4c 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -14,6 +14,9 @@
+ #include "polymodel.h"
+ #include "lightmap_info.h"
+ #include "Mission.h"
++#include "gametexture.h"
++#include "gamefile.h"
++#include "objinfo.h"
+ #include "scout.h"
+ #include "config.h"
+ #include "gamecinematics.h"
+@@ -226,6 +229,24 @@ void scout_tour_step(long game_frame) {
+                  "objects %d highest %d lmi %d rooms %d sizeof object %d bsp_info %d polyface %d\n",
+               stat_level, m, sub, v, al, fc, fv, ka, kp, ticks, obj, Highest_object_index, Num_of_lightmap_info,
+               Highest_room_index + 1, (int)sizeof(object), (int)sizeof(bsp_info), (int)sizeof(polyface));
++      int bms = 0, texs = 0, pms = 0, ids = 0, files = 0; // highest handle in use + 1
++      for (int i = 0; i < MAX_BITMAPS; i++)
++        if (GameBitmaps[i].used)
++          bms = i + 1;
++      for (int i = 0; i < MAX_TEXTURES; i++)
++        if (GameTextures[i].used)
++          texs = i + 1;
++      for (int i = 0; i < MAX_POLY_MODELS; i++)
++        if (Poly_models[i].used)
++          pms = i + 1;
++      for (int i = 0; i < MAX_OBJECT_IDS; i++)
++        if (Object_info[i].type != OBJ_NONE)
++          ids = i + 1;
++      for (int i = 0; i < MAX_GAMEFILES; i++)
++        if (Gamefiles[i].used)
++          files = i + 1;
++      fprintf(f, "N level %d bitmaps %d of %d textures %d of %d models %d of %d types %d of %d files %d of %d\n", stat_level, bms,
++              MAX_BITMAPS, texs, MAX_TEXTURES, pms, MAX_POLY_MODELS, ids, MAX_OBJECT_IDS, files, MAX_GAMEFILES);
+     }
+     static int pageins, pagein_bytes, lm_pageins;
+     fprintf(f, "B %ld store %d pageins %d bytes %d lightmaps %d pageins %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
+diff --git a/lib/manage.h b/lib/manage.h
+index 7da08ee..1179574 100644
+--- a/lib/manage.h
++++ b/lib/manage.h
+@@ -22,6 +22,7 @@
+ #include <cstdio>
+ #include <filesystem>
+ 
++#include "pagedtable.h"
+ #include "cfile.h"
+ #include "bitmap.h"
+ #include "manage_external.h"
+@@ -139,7 +140,7 @@ extern char TableUser[];
+ extern std::filesystem::path LockerFile;
+ extern std::filesystem::path VersionFile;
+ extern mngs_Pagelock GlobalPagelocks[];
+-extern mngs_track_lock GlobalTrackLocks[];
++extern PagedTable<mngs_track_lock, MAX_TRACKLOCKS> GlobalTrackLocks;
+ 
+ int mng_InitTableFiles();
+ 
+diff --git a/manage/manage.cpp b/manage/manage.cpp
+index 1ebf132..3c717ca 100644
+--- a/manage/manage.cpp
++++ b/manage/manage.cpp
+@@ -494,7 +494,7 @@ std::filesystem::path LockerFile;
+ std::filesystem::path VersionFile;
+ char TableUser[TABLE_NAME_LEN];
+ char ErrorString[INFO_STRING_LEN], InfoString[INFO_STRING_LEN];
+-mngs_track_lock GlobalTrackLocks[MAX_TRACKLOCKS];
++PagedTable<mngs_track_lock, MAX_TRACKLOCKS> GlobalTrackLocks; // for network locks of the developers: empty in the game
+ bool Use_old_update_method = false;
+ char *TablefileNameOverride = nullptr;
+ // Only valid when first starting the editor
+@@ -911,6 +911,8 @@ void mng_WriteNewUnknownPage(CFILE *outfile) {
+ // Clear out tracklocks
+ void mng_InitTrackLocks() {
+   for (int i = 0; i < MAX_TRACKLOCKS; i++) {
++    if (!GlobalTrackLocks.has(i))
++      continue;
+     GlobalTrackLocks[i].used = 0;
+     GlobalTrackLocks[i].pagetype = PAGETYPE_UNKNOWN;
+     GlobalTrackLocks[i].name[0] = 0;
+@@ -921,7 +923,7 @@ void mng_InitTrackLocks() {
+ int mng_FindTrackLock(char *name, int pagetype) {
+   int i;
+   for (i = 0; i < MAX_TRACKLOCKS; i++) {
+-    if (GlobalTrackLocks[i].used && GlobalTrackLocks[i].pagetype == pagetype &&
++    if (GlobalTrackLocks.has(i) && GlobalTrackLocks[i].used && GlobalTrackLocks[i].pagetype == pagetype &&
+         !stricmp(name, GlobalTrackLocks[i].name))
+       return i;
+   }

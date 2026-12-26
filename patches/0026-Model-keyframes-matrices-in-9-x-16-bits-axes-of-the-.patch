@@ -1,0 +1,192 @@
+From 51c5ceec950685ba4390d17d94e8e36af821527c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:13:31 +0100
+Subject: [PATCH 26/36] Model keyframes: matrices in 9 x 16 bits, axes of the
+ first two only
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ lib/polymodel_external.h | 23 +++++++++++++--
+ model/polymodel.cpp      | 60 +++++++++++++++++-----------------------
+ 2 files changed, 45 insertions(+), 38 deletions(-)
+
+diff --git a/lib/polymodel_external.h b/lib/polymodel_external.h
+index 25a56f2..1a968f7 100644
+--- a/lib/polymodel_external.h
++++ b/lib/polymodel_external.h
+@@ -142,6 +142,24 @@ struct model_uv {
+   }
+ };
+ // Unit vector in 3 x 16 bits
++// Rotation matrix in 9 x 16 bits (1/32767)
++struct key_matrix {
++  int16_t raw[9];
++  operator matrix() const {
++    matrix m;
++    for (int i = 0; i < 9; i++)
++      m.a1d[i] = raw[i] * (1.0f / 32767);
++    return m;
++  }
++  key_matrix &operator=(const matrix &m) {
++    for (int i = 0; i < 9; i++) {
++      float f = m.a1d[i];
++      raw[i] = f <= -1 ? -32767 : f >= 1 ? 32767 : (int16_t)(f * 32767 + (f < 0 ? -0.5f : 0.5f));
++    }
++    return *this;
++  }
++};
++
+ struct model_normal {
+   int16_t raw[3];
+   operator vector() const {
+@@ -215,10 +233,9 @@ struct bsp_info {
+   matrix mod_matrix; // The angles from parent.  Stuffed by model_set_instance
+   vector mod_pos;    // The modified position of this object.  Used for positional interpolation
+ 
+-  vector *keyframe_axis; // the axis of rotation for each keyframe
+-  int *keyframe_angles;  // The destination angles for each key frame
++  vector *keyframe_axis; // the axis of rotation of keyframes 0 and 1: nothing asks for the others after loading
+   vector *keyframe_pos;
+-  matrix *keyframe_matrix; // the combined rotation matrices up to frame n
++  key_matrix *keyframe_matrix; // the combined rotation matrices up to frame n
+   uint16_t *tick_pos_remap;  // For looking up keyframes fast
+   uint16_t *tick_ang_remap;  // For looking up keyframes fast
+   int *rot_start_time;
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index e2731e2..71e855e 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -761,10 +761,6 @@ void FreePolymodelData(int i) {
+         Poly_models[i].submodel[t].tick_ang_remap = nullptr;
+       }
+ 
+-      if (Poly_models[i].submodel[t].keyframe_angles) {
+-        mem_free(Poly_models[i].submodel[t].keyframe_angles);
+-        Poly_models[i].submodel[t].keyframe_angles = nullptr;
+-      }
+       if (Poly_models[i].submodel[t].keyframe_matrix) {
+         mem_free(Poly_models[i].submodel[t].keyframe_matrix);
+         Poly_models[i].submodel[t].keyframe_matrix = nullptr;
+@@ -1778,9 +1774,8 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+           pm->submodel[i].num_key_angles = nframes;
+         }
+ 
+-        pm->submodel[i].keyframe_axis = mem_rmalloc<vector>(pm->submodel[i].num_key_angles + 1);
+-        pm->submodel[i].keyframe_angles = (int *)mem_malloc((pm->submodel[i].num_key_angles + 1) * sizeof(int));
+-        pm->submodel[i].keyframe_matrix = mem_rmalloc<matrix>(pm->submodel[i].num_key_angles + 1);
++        pm->submodel[i].keyframe_axis = mem_rmalloc<vector>(2);
++        pm->submodel[i].keyframe_matrix = mem_rmalloc<key_matrix>(pm->submodel[i].num_key_angles + 1);
+         if (timed) {
+           pm->submodel[i].rot_start_time = (int *)mem_malloc((pm->submodel[i].num_key_angles + 1) * sizeof(int));
+           ASSERT(pm->submodel[i].rot_start_time != nullptr);
+@@ -1796,24 +1791,29 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+         }
+ 
+         ASSERT(pm->submodel[i].keyframe_axis != nullptr);
+-        ASSERT(pm->submodel[i].keyframe_angles != nullptr);
+         ASSERT(pm->submodel[i].keyframe_matrix != nullptr);
+ 
++        // The matrix of a keyframe is the product of the rotations up to it
++        matrix base_matrix;
++        vm_MakeIdentity(&base_matrix);
+         for (t = 0; t < pm->submodel[i].num_key_angles; t++) {
+-          vector *axis;
++          vector axis;
+           float mag;
+ 
+           if (timed)
+             pm->submodel[i].rot_start_time[t] = cf_ReadInt(infile);
+ 
+-          ReadModelVector(&pm->submodel[i].keyframe_axis[t + 0], infile);
+-          axis = &pm->submodel[i].keyframe_axis[t + 0];
+-
+-          mag = vm_GetMagnitude(axis);
++          ReadModelVector(&axis, infile);
++          mag = vm_GetMagnitude(&axis);
+           if (mag > 0)
+-            pm->submodel[i].keyframe_axis[t] /= mag;
++            axis /= mag;
++          if (t < 2)
++            pm->submodel[i].keyframe_axis[t] = axis;
+ 
+-          pm->submodel[i].keyframe_angles[t + 0] = cf_ReadInt(infile);
++          matrix temp_matrix;
++          BuildModelAngleMatrix(&temp_matrix, cf_ReadInt(infile), &axis);
++          base_matrix = temp_matrix * base_matrix;
++          pm->submodel[i].keyframe_matrix[t] = base_matrix;
+           // if this axis is backwards, rotate the angle the other direction
+           if (t == 0) {
+             /*if (pm->submodel[i].keyframe_angles[0]>=32768)
+@@ -1898,24 +1898,11 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+ 
+   // Build animation keyframe matrices
+ 
+-  matrix base_matrix, dest_matrix, temp_matrix;
+-  int cur_angle;
+   int parent;
+ 
+   for (i = 0; i < pm->n_models; i++) {
+-    vm_MakeIdentity(&base_matrix);
+-
+     bsp_info *sm = &pm->submodel[i];
+ 
+-    for (int newt = 0; newt < sm->num_key_angles; newt++) {
+-      cur_angle = sm->keyframe_angles[newt];
+-      BuildModelAngleMatrix(&temp_matrix, cur_angle, &sm->keyframe_axis[newt]);
+-      vm_MakeIdentity(&dest_matrix);
+-      dest_matrix = temp_matrix * base_matrix;
+-      base_matrix = dest_matrix;
+-      sm->keyframe_matrix[newt] = base_matrix;
+-    }
+-
+     // Build children
+     parent = pm->submodel[i].parent;
+ 
+@@ -2420,12 +2407,13 @@ void SetModelAngles(poly_model *po, const float *normalized_angles) {
+         // If we're already at the high point of the interpolation then just
+         // stuff some values
+         if (cur_state == po->num_key_angles - 1) {
+-          vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &po->submodel[i].keyframe_matrix[po->num_key_angles - 1]);
++          matrix last_matrix = po->submodel[i].keyframe_matrix[po->num_key_angles - 1];
++          vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &last_matrix);
+           continue;
+         }
+ 
+-        dest_matrix = po->submodel[i].keyframe_matrix[cur_state] +
+-                      ((po->submodel[i].keyframe_matrix[cur_state + 1] - po->submodel[i].keyframe_matrix[cur_state]) *
++        dest_matrix = matrix(po->submodel[i].keyframe_matrix[cur_state]) +
++                      ((matrix(po->submodel[i].keyframe_matrix[cur_state + 1]) - matrix(po->submodel[i].keyframe_matrix[cur_state])) *
+                        normal_state_time);
+ 
+         vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &dest_matrix);
+@@ -2615,7 +2603,8 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+         }
+ 
+         if (normalized_time[i] == 1.0) {
+-          vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &po->submodel[i].keyframe_matrix[sm->num_key_angles - 1]);
++          matrix last_matrix = po->submodel[i].keyframe_matrix[sm->num_key_angles - 1];
++          vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &last_matrix);
+           continue;
+         }
+ 
+@@ -2628,7 +2617,8 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+         ASSERT(current_frame >= 0 && current_frame <= sm->num_key_angles - 1);
+ 
+         if (current_frame == sm->num_key_angles - 1) {
+-          vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &po->submodel[i].keyframe_matrix[sm->num_key_angles - 1]);
++          matrix last_matrix = po->submodel[i].keyframe_matrix[sm->num_key_angles - 1];
++          vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &last_matrix);
+           continue;
+         } else {
+           int ticks_between_frames = sm->rot_start_time[current_frame + 1] - sm->rot_start_time[current_frame];
+@@ -2638,8 +2628,8 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+           // Now do a parametric adjustment on the angles
+ 
+           matrix dest_matrix =
+-              sm->keyframe_matrix[current_frame] +
+-              ((sm->keyframe_matrix[current_frame + 1] - sm->keyframe_matrix[current_frame]) * normal_state_time);
++              matrix(sm->keyframe_matrix[current_frame]) +
++              ((matrix(sm->keyframe_matrix[current_frame + 1]) - matrix(sm->keyframe_matrix[current_frame])) * normal_state_time);
+ 
+           vm_ExtractAnglesFromMatrix(&sm->angs, &dest_matrix);
+         }

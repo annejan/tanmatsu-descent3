@@ -1,0 +1,109 @@
+From 65c5d47092a68ed6ef3ecabdb0f4789a388d736f Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:48:51 +0100
+Subject: [PATCH 18/36] Terrain: 14 bytes a cell instead of 20
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/terrain.cpp       |  7 -------
+ Descent3/terrain.h         | 29 ++++++++++++++++++++++-------
+ Descent3/terrainrender.cpp |  2 +-
+ 3 files changed, 23 insertions(+), 15 deletions(-)
+
+diff --git a/Descent3/terrain.cpp b/Descent3/terrain.cpp
+index 8e89316..8225240 100644
+--- a/Descent3/terrain.cpp
++++ b/Descent3/terrain.cpp
+@@ -329,15 +329,10 @@ void BuildMinMaxTerrain() {
+ 
+   // Calculate our integer y positions (0-255)
+   for (i = 0; i < TERRAIN_WIDTH * TERRAIN_DEPTH; i++) {
+-    float fl;
+-
+ #if (!defined(RELEASE) || defined(NEWEDITOR))
+     Terrain_seg_render_objs[i] = -1;
+ #endif
+ 
+-    fl = Terrain_seg[i].ypos * TERRAIN_HEIGHT_INCREMENT;
+-
+-    Terrain_seg[i].y = fl;
+   }
+ 
+   int check = GetTerrainGeometryChecksum();
+@@ -407,7 +402,6 @@ void DeformTerrainPoint(int x, int z, int change_height) {
+   change_height = std::clamp(change_height, 0, 255);
+ 
+   tseg->ypos = change_height;
+-  tseg->y = tseg->ypos * TERRAIN_HEIGHT_INCREMENT;
+ 
+   int sx = std::max(0, x - 1);
+   int sz = std::max(0, z - 1);
+@@ -837,7 +831,6 @@ void ResetTerrain(int force) {
+ 
+     for (i = 0; i < TERRAIN_DEPTH; i++) {
+       for (t = 0; t < TERRAIN_WIDTH; t++) {
+-        Terrain_seg[i * TERRAIN_WIDTH + t].y = 0;
+         Terrain_seg[i * TERRAIN_WIDTH + t].ypos = 0;
+       }
+     }
+diff --git a/Descent3/terrain.h b/Descent3/terrain.h
+index 28f9b30..13dd4ff 100644
+--- a/Descent3/terrain.h
++++ b/Descent3/terrain.h
+@@ -81,21 +81,36 @@
+ // Terrain cells are on a fixed grid so they have no x and z positions.  If you want the x and z
+ // positions you must calculate them yourself: gridx*TERRAIN_SIZE and gridz*TERRAIN_SIZE
+ 
++// The height of a cell is a byte (ypos).  y reads it as a float.
++struct terrain_y {
++  uint8_t steps;
++  operator float() const { return steps * TERRAIN_HEIGHT_INCREMENT; }
++};
++// A height between two steps, for LOD: 1/128 of a step
++struct terrain_mody {
++  int16_t raw;
++  operator float() const { return raw * (TERRAIN_HEIGHT_INCREMENT / 128); }
++  terrain_mody &operator=(float f) {
++    raw = (int16_t)(f * (128 / TERRAIN_HEIGHT_INCREMENT) + (f < 0 ? -0.5f : 0.5f));
++    return *this;
++  }
++};
++
+ struct terrain_segment {
+-  float y;    // Y position of the lower left corner of the terrain cell
+-  float mody; // The modified y position of this cell - used for LOD
++  union {
++    uint8_t ypos; // height in steps, so we don't have to constantly convert floats to ints when traversing the terrain
++    terrain_y y;  // Y position of the lower left corner of the terrain cell
++  };
++  uint8_t flags; // various flags
++
++  terrain_mody mody; // The modified y position of this cell - used for LOD
+ 
+   uint8_t l, r, g, b;
+ 
+   int16_t objects;      // Index of the first object in this cell
+   int16_t texseg_index; // index into the tex_segment array
+ 
+-  uint8_t flags;   // various flags
+   uint8_t lm_quad; // which lightmap quad this index belongs to
+-  uint8_t ypos;    // this is so we don't have to constantly convert
+-                 // floats to ints when traversing the terrain
+-                 // it's the integer version of pos.y
+-  uint8_t pad;     // for alignment
+ };
+ 
+ struct terrain_tex_segment {
+diff --git a/Descent3/terrainrender.cpp b/Descent3/terrainrender.cpp
+index 2c3e240..8759968 100644
+--- a/Descent3/terrainrender.cpp
++++ b/Descent3/terrainrender.cpp
+@@ -2496,7 +2496,7 @@ void RotateTerrainList(int cellcount, bool from_automap) {
+         cz = n[k] / TERRAIN_WIDTH;
+ 
+         World_point_buffer[n[k]].p3_flags = PF_UV | PF_UV2;
+-        if (Terrain_seg[n[k]].mody == Terrain_seg[n[k]].y) {
++        if (Terrain_seg[n[k]].mody.raw == Terrain_seg[n[k]].ypos * 128) {
+           GetPreRotatedPoint(&World_point_buffer[n[k]], cx, cz, Terrain_seg[n[k]].ypos);
+         } else {
+           GetSpecialRotatedPoint(&World_point_buffer[n[k]], cx, cz, Terrain_seg[n[k]].mody);

@@ -1,0 +1,89 @@
+From 604c8e6b2916248eb0b9ceaec7aa700512ed0bb7 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:37:20 +0100
+Subject: [PATCH 35/36] Music streams: samples multiplied, no table of 256 kB
+ for each stream
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ third_party/libacm/decode.c | 23 +++++++----------------
+ third_party/libacm/libacm.h |  4 ++--
+ 2 files changed, 9 insertions(+), 18 deletions(-)
+
+diff --git a/third_party/libacm/decode.c b/third_party/libacm/decode.c
+index ed97057..0dffacd 100644
+--- a/third_party/libacm/decode.c
++++ b/third_party/libacm/decode.c
+@@ -174,7 +174,9 @@ static const int map_3bit[] = { -4, -3, -2, -1, +1, +2, +3, +4 };
+ /* IOW: (r * acm->subblock_len) + c */
+ #define set_pos(acm, r, c, idx) do { \
+ 		unsigned _pos = ((r) << acm->info.acm_level) + (c); \
+-		acm->block[_pos] = acm->midbuf[idx]; \
++		int _i = (idx); \
++		/* beyond the block's range (5 samples in one damaged stream of 47): silence */ \
++		acm->block[_pos] = _i < acm->amp_count && _i >= -acm->amp_count ? (int)((unsigned)_i * acm->amp) : 0; \
+ 	} while (0)
+ 
+ /************ Fillers **********/
+@@ -580,7 +582,7 @@ static void juggle_block(ACMStream *acm)
+ /***************************************************************/
+ static int decode_block(ACMStream *acm)
+ {
+-	int pwr, count, val, i, x, err;
++	int pwr, val, err;
+ 
+ 	acm->block_ready = 0;
+ 	acm->block_pos = 0;
+@@ -589,16 +591,9 @@ static int decode_block(ACMStream *acm)
+ 	GET_BITS_EXPECT_EOF(pwr, acm, 4);
+ 	GET_BITS_EXPECT_EOF(val, acm, 16);
+ 
+-	/* generate tables */
+-	count = 1 << pwr;
+-	for (i = 0, x = 0; i < count; i++) {
+-		acm->midbuf[i] = x;
+-		x += val;
+-	}
+-	for (i = 1, x = -val; i <= count; i++) {
+-		acm->midbuf[-i] = (unsigned)x;
+-		x -= val;
+-	}
++	/* the original has a table of all multiples of val here: 256 kB for each stream */
++	acm->amp = val;
++	acm->amp_count = 1 << pwr;
+ 
+ 	/* to_check? */
+ 	if ((err = fill_block(acm)) <= 0)
+@@ -807,8 +802,6 @@ int acm_open_decoder(ACMStream **res, void *arg, struct acm_io_callbacks io_cb,
+ 	/* allocate */
+ 	acm->block = malloc(acm->block_len * sizeof(int));
+ 	acm->wrapbuf = malloc(acm->wrapbuf_len * sizeof(int));
+-	acm->ampbuf = malloc(0x10000 * sizeof(int));
+-	acm->midbuf = acm->ampbuf + 0x8000;
+ 
+ 	memset(acm->wrapbuf, 0, acm->wrapbuf_len * sizeof(int));
+ 
+@@ -888,8 +881,6 @@ void acm_close(ACMStream *acm)
+ 		free(acm->block);
+ 	if (acm->wrapbuf)
+ 		free(acm->wrapbuf);
+-	if (acm->ampbuf)
+-		free(acm->ampbuf);
+ 	free(acm);
+ }
+ 
+diff --git a/third_party/libacm/libacm.h b/third_party/libacm/libacm.h
+index 84fa197..b23fa9f 100644
+--- a/third_party/libacm/libacm.h
++++ b/third_party/libacm/libacm.h
+@@ -89,8 +89,8 @@ struct ACMStream {
+ 	/* buffers */
+ 	int *block;
+ 	int *wrapbuf;
+-	int *ampbuf;
+-	int *midbuf;			/* pointer into ampbuf */
++	unsigned amp;			/* step of the block: a sample is a multiple of it */
++	int amp_count;			/* highest multiple in the block */
+ 	/* result */
+ 	unsigned block_ready:1;
+ 	unsigned file_eof:1;

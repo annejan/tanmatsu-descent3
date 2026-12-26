@@ -1,0 +1,33 @@
+From d768a32961122a0d1bb2996e092a442193cd1966 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:12:33 +0100
+Subject: [PATCH 25/36] Lightmap table: resetting the renderer no longer
+ touches all entries; scout: tables of the OpenGL driver not counted
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/HardwareOpenGL.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/renderer/HardwareOpenGL.cpp b/renderer/HardwareOpenGL.cpp
+index 0ba33a3..09d47d1 100644
+--- a/renderer/HardwareOpenGL.cpp
++++ b/renderer/HardwareOpenGL.cpp
+@@ -269,6 +269,7 @@ int opengl_MakeTextureObject(int tn) {
+ }
+ 
+ int opengl_InitCache() {
++  ScoutHostScope hs; // a software renderer has none of this
+ 
+   OpenGL_bitmap_remap = mem_rmalloc<uint16_t>(MAX_BITMAPS);
+   ASSERT(OpenGL_bitmap_remap);
+@@ -291,7 +292,8 @@ int opengl_InitCache() {
+   for (i = 0; i < MAX_LIGHTMAPS; i++) {
+     OpenGL_lightmap_remap[i] = 65535;
+     OpenGL_lightmap_states[i] = 255;
+-    GameLightmaps[i].flags |= LF_CHANGED | LF_BRAND_NEW;
++    if (GameLightmaps.has(i))
++      GameLightmaps[i].flags |= LF_CHANGED | LF_BRAND_NEW;
+   }
+ 
+   CHECK_ERROR(3)

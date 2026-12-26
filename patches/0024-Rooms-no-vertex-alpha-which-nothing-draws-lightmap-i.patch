@@ -1,0 +1,301 @@
+From 0a4bf2753cce5f64ac966159356169344823bccc Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:12:31 +0100
+Subject: [PATCH 24/36] Rooms: no vertex alpha, which nothing draws; lightmap
+ info: normal in 48 bits
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/LoadLevel.cpp   | 16 ++++++++--------
+ Descent3/lighting.cpp    | 34 +++++++++++++++++-----------------
+ Descent3/lightmap_info.h | 23 +++++++++++++++++++----
+ Descent3/render.cpp      |  2 +-
+ Descent3/room.cpp        |  2 --
+ Descent3/room_external.h |  1 -
+ 6 files changed, 45 insertions(+), 33 deletions(-)
+
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index b051a46..36b0878 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -1964,6 +1964,7 @@ int ReadFace(CFILE *ifile, face *fp, int version) {
+   ASSERT(nverts <= MAX_VERTS_PER_FACE);
+ 
+   for (i = 0; i < fp->num_verts; i++) {
++    uint8_t alpha; // only sets the flag of the face: nothing draws it
+     us[i] = cf_ReadFloat(ifile);
+     vs[i] = cf_ReadFloat(ifile);
+ 
+@@ -1977,13 +1978,13 @@ int ReadFace(CFILE *ifile, face *fp, int version) {
+ 
+     if (version >= 21) {
+       if (version < 61)
+-        fp->face_uvls[i].alpha = Float_to_ubyte(cf_ReadFloat(ifile));
++        alpha = Float_to_ubyte(cf_ReadFloat(ifile));
+       else
+-        fp->face_uvls[i].alpha = cf_ReadByte(ifile);
++        alpha = cf_ReadByte(ifile);
+     } else
+-      fp->face_uvls[i].alpha = 1.0;
++      alpha = 1;
+ 
+-    if (fp->face_uvls[i].alpha != 255)
++    if (alpha != 255)
+       alphaed = 1;
+   }
+ 
+@@ -4361,10 +4362,8 @@ int WriteFace(CFILE *ofile, face *fp) {
+   for (i = 0; i < fp->num_verts; i++) {
+     cf_WriteFloat(ofile, fp->face_uvls[i].u);
+     cf_WriteFloat(ofile, fp->face_uvls[i].v);
+-    cf_WriteByte(ofile, fp->face_uvls[i].alpha);
++    cf_WriteByte(ofile, 255);
+ 
+-    if (fp->face_uvls[i].alpha != 255)
+-      fp->flags |= FF_VERTEX_ALPHA;
+   }
+ 
+   // Other stuff
+@@ -5031,7 +5030,8 @@ void WriteLightmapChunk(CFILE *fp) {
+       cf_WriteByte(fp, LightmapInfo[i].yspacing);
+ 
+       cf_WriteVector(fp, &LightmapInfo[i].upper_left);
+-      cf_WriteVector(fp, &LightmapInfo[i].normal);
++      vector lmi_normal = LightmapInfo[i].normal;
++      cf_WriteVector(fp, &lmi_normal);
+     }
+   }
+ 
+diff --git a/Descent3/lighting.cpp b/Descent3/lighting.cpp
+index 8c69c24..2ceebec 100644
+--- a/Descent3/lighting.cpp
++++ b/Descent3/lighting.cpp
+@@ -315,7 +315,7 @@ void ApplyLightingToExternalRoom(vector *pos, int roomnum, float light_dist, flo
+ 
+     // Check for backfaces
+     vector subvec = *pos - lmi_ptr->upper_left;
+-    float dist_from_plane = fabs(vm_DotProduct(&subvec, &lmi_ptr->normal));
++    float dist_from_plane = fabs(vm_Dot3Product(subvec, vector(lmi_ptr->normal)));
+ 
+     if (dist_from_plane > light_dist)
+       continue;
+@@ -324,7 +324,7 @@ void ApplyLightingToExternalRoom(vector *pos, int roomnum, float light_dist, flo
+       // If this is a directional light, check for backfaces
+       vector norm_vec = *pos - rp->verts[fp->face_verts[0]];
+ 
+-      if (vm_Dot3Product(norm_vec, lmi_ptr->normal) < 0) {
++      if (vm_Dot3Product(norm_vec, vector(lmi_ptr->normal)) < 0) {
+         // Backface, skip this light
+         continue;
+       }
+@@ -342,7 +342,7 @@ void ApplyLightingToExternalRoom(vector *pos, int roomnum, float light_dist, flo
+ 
+     // Compute face matrix
+     matrix facematrix;
+-    vector fvec = -lmi_ptr->normal;
++    vector fvec = -vector(lmi_ptr->normal);
+     vm_VectorToMatrix(&facematrix, &fvec, nullptr, nullptr);
+ 
+     // Get upper left vector of face
+@@ -350,7 +350,7 @@ void ApplyLightingToExternalRoom(vector *pos, int roomnum, float light_dist, flo
+ 
+     // Get the area of effect for this light
+     float area_of_effect = (1.0 - (dist_from_plane / light_dist)) * light_dist;
+-    vector touch_vector = *pos - (lmi_ptr->normal * dist_from_plane);
++    vector touch_vector = *pos - (vector(lmi_ptr->normal) * dist_from_plane);
+ 
+     subvec = touch_vector - base_vector;
+     float rdist = vm_DotProduct(&subvec, &facematrix.rvec);
+@@ -665,7 +665,7 @@ void ApplyLightingToSubmodel(object *obj, poly_model *pm, bsp_info *sm, float li
+     // Get upper left vector of face
+     vector base_vector = lmi_ptr->upper_left;
+     vector subvec = light_pos - lmi_ptr->upper_left;
+-    float dist_from_plane = fabs(vm_DotProduct(&subvec, &lmi_ptr->normal));
++    float dist_from_plane = fabs(vm_Dot3Product(subvec, vector(lmi_ptr->normal)));
+ 
+     if (dist_from_plane > light_dist)
+       continue;
+@@ -674,7 +674,7 @@ void ApplyLightingToSubmodel(object *obj, poly_model *pm, bsp_info *sm, float li
+       // If this is a directional light, check for backfaces
+       vector norm_vec = light_pos - base_vector;
+ 
+-      if (vm_Dot3Product(norm_vec, lmi_ptr->normal) < 0) {
++      if (vm_Dot3Product(norm_vec, vector(lmi_ptr->normal)) < 0) {
+         // Backface, skip this face
+         continue;
+       }
+@@ -694,12 +694,12 @@ void ApplyLightingToSubmodel(object *obj, poly_model *pm, bsp_info *sm, float li
+ 
+     // Compute face matrix
+     matrix facematrix;
+-    vector fvec = -lmi_ptr->normal;
++    vector fvec = -vector(lmi_ptr->normal);
+     vm_VectorToMatrix(&facematrix, &fvec, nullptr, nullptr);
+ 
+     // Get the area of effect for this light
+     float area_of_effect = (1.0 - (dist_from_plane / light_dist)) * light_dist;
+-    vector touch_vector = light_pos - (lmi_ptr->normal * dist_from_plane);
++    vector touch_vector = light_pos - (vector(lmi_ptr->normal) * dist_from_plane);
+ 
+     subvec = touch_vector - base_vector;
+     float rdist = vm_DotProduct(&subvec, &facematrix.rvec);
+@@ -1110,7 +1110,7 @@ void ApplyLightingToRooms(vector *pos, int roomnum, float light_dist, float red_
+ 
+     // Check for backfaces
+     vector subvec = *pos - lmi_ptr->upper_left;
+-    float dist_from_plane = fabs(vm_DotProduct(&subvec, &lmi_ptr->normal));
++    float dist_from_plane = fabs(vm_Dot3Product(subvec, vector(lmi_ptr->normal)));
+ 
+     if (dist_from_plane > light_dist)
+       continue;
+@@ -1119,7 +1119,7 @@ void ApplyLightingToRooms(vector *pos, int roomnum, float light_dist, float red_
+       // If this is a directional light, check for backfaces
+       vector norm_vec = *pos - rp->verts[fp->face_verts[0]];
+ 
+-      if (vm_Dot3Product(norm_vec, lmi_ptr->normal) < 0) {
++      if (vm_Dot3Product(norm_vec, vector(lmi_ptr->normal)) < 0) {
+         // Backface, skip this light
+         continue;
+       }
+@@ -1143,7 +1143,7 @@ void ApplyLightingToRooms(vector *pos, int roomnum, float light_dist, float red_
+ 
+     // Compute face matrix
+     matrix facematrix;
+-    vector fvec = -lmi_ptr->normal;
++    vector fvec = -vector(lmi_ptr->normal);
+     vm_VectorToMatrix(&facematrix, &fvec, nullptr, nullptr);
+ 
+     // Get upper left vector of face
+@@ -1151,7 +1151,7 @@ void ApplyLightingToRooms(vector *pos, int roomnum, float light_dist, float red_
+ 
+     // Get the area of effect for this light
+     float area_of_effect = (1.0 - (dist_from_plane / light_dist)) * light_dist;
+-    vector touch_vector = *pos - (lmi_ptr->normal * dist_from_plane);
++    vector touch_vector = *pos - (vector(lmi_ptr->normal) * dist_from_plane);
+ 
+     subvec = touch_vector - base_vector;
+     float rdist = vm_DotProduct(&subvec, &facematrix.rvec);
+@@ -1632,7 +1632,7 @@ int GetSpecularLightmapForFace (vector *pos,room *rp,face *fp)
+         lightmap_info *lmi_ptr=&LightmapInfo[fp->lmi_handle];
+ 
+         matrix facematrix;
+-        vector fvec=-lmi_ptr->normal;
++        vector fvec=-vector(lmi_ptr->normal);
+         vm_VectorToMatrix(&facematrix,&fvec,NULL,NULL);
+ 
+         // Get upper left vector of face
+@@ -1789,7 +1789,7 @@ int GetSpecularLightmapForFace (vector *pos,room *rp,face *fp)
+         vector center=SpecialFaces[fp->special_handle].center;
+ 
+         matrix facematrix;
+-        vector fvec=-lmi_ptr->normal;
++        vector fvec=-vector(lmi_ptr->normal);
+         vm_VectorToMatrix(&facematrix,&fvec,NULL,NULL);
+ 
+         // Get upper left vector of face
+@@ -2063,7 +2063,7 @@ void DestroyLight(int roomnum, int facenum) {
+     int lmw = lm_w(lmi_ptr->lm_handle);
+ 
+     vector subvec = center - lmi_ptr->upper_left;
+-    float dist_from_plane = vm_DotProduct(&subvec, &lmi_ptr->normal);
++    float dist_from_plane = vm_Dot3Product(subvec, vector(lmi_ptr->normal));
+ 
+     // Check for backfaces
+     if (dist_from_plane < 0)
+@@ -2076,7 +2076,7 @@ void DestroyLight(int roomnum, int facenum) {
+ 
+     // Compute face matrix
+     matrix facematrix;
+-    vector fvec = -lmi_ptr->normal;
++    vector fvec = -vector(lmi_ptr->normal);
+     vm_VectorToMatrix(&facematrix, &fvec, nullptr, nullptr);
+ 
+     // Get upper left vector of face
+@@ -2084,7 +2084,7 @@ void DestroyLight(int roomnum, int facenum) {
+ 
+     // Get the area of effect for this light
+     float area_of_effect = (1.0 - (dist_from_plane / sphere_dist)) * sphere_dist;
+-    vector touch_vector = center - (lmi_ptr->normal * dist_from_plane);
++    vector touch_vector = center - (vector(lmi_ptr->normal) * dist_from_plane);
+ 
+     subvec = touch_vector - base_vector;
+     float rdist = vm_DotProduct(&subvec, &facematrix.rvec);
+diff --git a/Descent3/lightmap_info.h b/Descent3/lightmap_info.h
+index 901caba..9001993 100644
+--- a/Descent3/lightmap_info.h
++++ b/Descent3/lightmap_info.h
+@@ -54,17 +54,32 @@
+ #define LMI_EXTERNAL_ROOM 5
+ #define LMI_EXTERNAL_ROOM_OBJECT 6
+ 
++// Unit vector in 3 x 16 bits
++struct lmi_normal {
++  int16_t raw[3];
++  operator vector() const {
++    vector v;
++    v.x() = raw[0] * (1.0f / 32767), v.y() = raw[1] * (1.0f / 32767), v.z() = raw[2] * (1.0f / 32767);
++    return v;
++  }
++  lmi_normal &operator=(const vector &v) {
++    const float f[3] = {v.x(), v.y(), v.z()};
++    for (int i = 0; i < 3; i++)
++      raw[i] = f[i] <= -1 ? -32767 : f[i] >= 1 ? 32767 : (int16_t)(f[i] * 32767 + (f[i] < 0 ? -0.5f : 0.5f));
++    return *this;
++  }
++};
++
+ struct lightmap_info {
+   uint8_t xspacing, yspacing;
+   uint16_t lm_handle;
+-  vector upper_left, normal;
++  vector upper_left;
++  lmi_normal normal;
+   uint8_t width, height, x1, y1;
+   uint8_t used;
+-
++  uint8_t type; // see LMI_types above
+   uint16_t dynamic;
+   int16_t spec_map;
+-
+-  uint8_t type; // see LMI_types above
+ };
+ 
+ extern int Num_of_lightmap_info;
+diff --git a/Descent3/render.cpp b/Descent3/render.cpp
+index 77e0bff..462396f 100644
+--- a/Descent3/render.cpp
++++ b/Descent3/render.cpp
+@@ -2025,7 +2025,7 @@ draw_fog:
+       lightmap_info *lmi = &LightmapInfo[fp->lmi_handle];
+       uint16_t *src_data = (uint16_t *)lm_data(lmi->lm_handle);
+       matrix facematrix;
+-      vector fvec = -lmi->normal;
++      vector fvec = -vector(lmi->normal);
+       vm_VectorToMatrix(&facematrix, &fvec, nullptr, nullptr);
+       vector rvec = facematrix.rvec * lmi->xspacing;
+       vector uvec = facematrix.uvec * lmi->yspacing;
+diff --git a/Descent3/room.cpp b/Descent3/room.cpp
+index 896d6c1..b4f3c28 100644
+--- a/Descent3/room.cpp
++++ b/Descent3/room.cpp
+@@ -625,8 +625,6 @@ void InitRoomFace(face *fp, int nverts) {
+ 
+   ASSERT(fp->face_verts);
+   ASSERT(fp->face_uvls);
+-  for (int i = 0; i < nverts; i++)
+-    fp->face_uvls[i].alpha = 255;
+ }
+ 
+ // Finds out if we are in a room or outside the mine (-1 if we are outside)
+diff --git a/Descent3/room_external.h b/Descent3/room_external.h
+index 1c1aa81..fa9d55b 100644
+--- a/Descent3/room_external.h
++++ b/Descent3/room_external.h
+@@ -154,7 +154,6 @@ struct room_uv2 {
+ struct roomUVL {
+   room_uv u, v; // texture coordinates
+   room_uv2 u2, v2;
+-  uint8_t alpha; // alpha for this vertex
+ };
+ 
+ // A corner of a box in steps of 1/8 unit, 16 bits a coordinate, rounded to the outside of the box: a test against it

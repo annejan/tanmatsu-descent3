@@ -1,0 +1,102 @@
+From 35916be6d416da7b7a8b382773872ea9b5df93d5 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:37:20 +0100
+Subject: [PATCH 34/36] Object types: put away in a work file, not in packed
+ heap blocks
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ lib/packedblock.h | 37 ++++++++++++++++++++++++++++---------
+ 1 file changed, 28 insertions(+), 9 deletions(-)
+
+diff --git a/lib/packedblock.h b/lib/packedblock.h
+index 1b045a8..19fdd77 100644
+--- a/lib/packedblock.h
++++ b/lib/packedblock.h
+@@ -1,23 +1,31 @@
+-// A pointer to an array of N that can put its data away.  pack() stores the runs of non-zero words only; the next use
+-// brings the array back.  Lossless, so data that was changed in between is kept.
++// A pointer to an array of N that can put its data away.  pack() writes the runs of non-zero words to a work file; the
++// next use brings the array back.  Lossless, so data that was changed in between is kept.
+ #pragma once
+ #include <cstdint>
++#include <cstdio>
+ #include <cstring>
+ 
+ #include "mem.h"
++#include "pserror.h"
+ 
+ typedef uint32_t __attribute__((may_alias)) packed_word;
+ 
++inline FILE *Packed_file;      // one for all blocks, gone when the game ends
++inline uint32_t Packed_file_end;
++
+ template <class T, int N> class PackedBlock {
+   static_assert(sizeof(T) * N % 4 == 0);
+   static constexpr int WORDS = sizeof(T) * N / 4;
+   T *m_data;
+-  uint32_t *m_packed; // pairs of (zeros << 16 | words that follow), words
++  uint32_t m_offset, m_room; // place in the work file, in words
++  uint32_t m_packed;         // words there: pairs of (zeros << 16 | words that follow), words.  0: not packed
+ 
+   T *unpack() {
+     packed_word *d = (packed_word *)mem_malloc(WORDS * 4);
+     memset(d, 0, WORDS * 4);
+-    const uint32_t *s = m_packed;
++    uint32_t *in = (uint32_t *)mem_malloc(m_packed * 4), *s = in;
++    if (fseek(Packed_file, m_offset * 4, SEEK_SET) || fread(in, 4, m_packed, Packed_file) != m_packed)
++      Error("Cannot read the work file of the object types");
+     for (int i = 0; i < WORDS;) {
+       uint32_t h = *s++;
+       i += h >> 16;
+@@ -25,8 +33,8 @@ template <class T, int N> class PackedBlock {
+       i += h & 0xffff;
+       s += h & 0xffff;
+     }
+-    mem_free(m_packed);
+-    m_packed = nullptr;
++    mem_free(in);
++    m_packed = 0;
+     return m_data = (T *)d;
+   }
+ 
+@@ -37,7 +45,7 @@ public:
+   T &operator[](int i) { return ((T *)*this)[i]; }
+   PackedBlock &operator=(T *p) {
+     m_data = p;
+-    m_packed = nullptr;
++    m_packed = 0;
+     return *this;
+   }
+ 
+@@ -46,8 +54,9 @@ public:
+       return;
+     const packed_word *d = (const packed_word *)m_data;
+     uint32_t *out = nullptr;
++    int n = 0;
+     for (int pass = 0; pass < 2; pass++) {
+-      int n = 0;
++      n = 0;
+       for (int i = 0; i < WORDS;) {
+         int z = i;
+         while (z < WORDS && d[z] == 0)
+@@ -65,8 +74,18 @@ public:
+       if (!pass)
+         out = (uint32_t *)mem_malloc(n * 4);
+     }
++    if (n > (int)m_room) {
++      m_offset = Packed_file_end;
++      m_room = n;
++      Packed_file_end += n;
++    }
++    if (!Packed_file)
++      Packed_file = tmpfile();
++    if (!Packed_file || fseek(Packed_file, m_offset * 4, SEEK_SET) || fwrite(out, 4, n, Packed_file) != (size_t)n)
++      Error("Cannot write the work file of the object types");
++    mem_free(out);
+     mem_free(m_data);
+     m_data = nullptr;
+-    m_packed = out;
++    m_packed = n;
+   }
+ };

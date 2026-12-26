@@ -1,0 +1,141 @@
+From 6cac8115dfa32c880aff6354a9de6d8bc2e46283 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:34:06 +0100
+Subject: [PATCH 08/36] Sound: samples read on first play, 1 MB kept; stream
+ buffers of 0.19 s
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp    |  4 ++++
+ sndlib/sdlsound.cpp          | 45 ++++++++++++++++++++++++++++++++++++
+ sndlib/sdlsound.h            |  1 +
+ stream_audio/streamaudio.cpp |  5 ++--
+ 4 files changed, 53 insertions(+), 2 deletions(-)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index a8112b5..e20ab6a 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -2189,6 +2189,10 @@ bool PageInSound(int id) {
+   if (Dedicated_server)
+     return false;
+ 
++  extern int Sound_store_limit;
++  if (Sound_store_limit >= 0) // the samples are read when the sound is first played (sdlsound.cpp)
++    return (uint16_t)id != 0xffff;
++
+   // sometimes, id passed was 0xffff which seems like a int16_t -1.  The if statement
+   // ensures that the array Sounds_to_free is dealt with properly.
+   if (Sound_system.CheckAndForceSoundDataAlloc(id)) {
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index b6f6fb0..1dacd8a 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -286,6 +286,9 @@ int lnxsound::PlaySound2d(play_information *play_info, int sound_index, float f_
+     return -1;
+   }
+ 
++  if (!CheckAndForceSoundDataAlloc(sound_index)) // the store may have dropped it since the caller asked
++    return -1;
++
+   // calculate volume and pan
+   f_volume = (f_volume < 0.0f) ? 0.0f : (f_volume > 1.0f) ? 1.0f : f_volume;
+   play_info->left_volume = play_info->right_volume = f_volume;
+@@ -394,6 +397,9 @@ int lnxsound::PlaySound3d(play_information *play_info, int sound_index, pos_stat
+   if (Sounds[sound_index].used == 0)
+     return -1;
+ 
++  if (!CheckAndForceSoundDataAlloc(sound_index)) // the store may have dropped it since the caller asked
++    return -1;
++
+   float dist;
+   vector dir_to_sound = *cur_pos->position - m_emulated_listener.position;
+   float pan;
+@@ -603,6 +609,43 @@ void lnxsound::ResumeSound(int sound_uid) {
+   }
+ }
+ 
++// The sound store: samples are read when a sound is first played and dropped again, least recent use first, when all of
++// them together pass the limit.  A sound that plays now stays.
++int Sound_store_limit = 1000000; // bytes, -1: no limit
++static uint32_t Sound_last_use[MAX_SOUND_FILES], Sound_use_count;
++
++static int SoundStoreSize(const sound_file_info &f) {
++  return f.sample_16bit ? f.sample_length * 2 : f.sample_8bit ? f.sample_length : 0;
++}
++
++void lnxsound::SoundStoreTrim(int keep) {
++  if (Sound_store_limit < 0)
++    return;
++  int total = 0;
++  bool playing[MAX_SOUND_FILES] = {};
++  for (auto &f : SoundFiles)
++    total += SoundStoreSize(f);
++  for (auto &slot : sound_cache)
++    if (slot.m_status != SSF_UNUSED && !(slot.m_status & SSF_PLAY_STREAMING) && slot.m_sound_index >= 0)
++      playing[Sounds[slot.m_sound_index].sample_index] = true;
++  while (total > Sound_store_limit) {
++    int best = -1;
++    for (int i = 0; i < MAX_SOUND_FILES; i++)
++      if (i != keep && !playing[i] && SoundStoreSize(SoundFiles[i]) &&
++          (best < 0 || Sound_last_use[i] < Sound_last_use[best]))
++        best = i;
++    if (best < 0)
++      return;
++    total -= SoundStoreSize(SoundFiles[best]);
++    if (SoundFiles[best].sample_16bit)
++      mem_free(SoundFiles[best].sample_16bit);
++    if (SoundFiles[best].sample_8bit)
++      mem_free(SoundFiles[best].sample_8bit);
++    SoundFiles[best].sample_16bit = nullptr;
++    SoundFiles[best].sample_8bit = nullptr;
++  }
++}
++
+ bool lnxsound::CheckAndForceSoundDataAlloc(int sound_index) {
+   int sound_file_index = Sounds[sound_index].sample_index;
+ 
+@@ -612,6 +655,7 @@ bool lnxsound::CheckAndForceSoundDataAlloc(int sound_index) {
+     return false;
+   }
+ 
++  Sound_last_use[sound_file_index] = ++Sound_use_count;
+   // Check if the sample data is already loaded
+   if (SoundFiles[sound_file_index].sample_16bit != nullptr || SoundFiles[sound_file_index].sample_8bit != nullptr)
+     return true;
+@@ -624,6 +668,7 @@ bool lnxsound::CheckAndForceSoundDataAlloc(int sound_index) {
+   if (!result)
+     return false;
+ 
++  SoundStoreTrim(sound_file_index);
+   LOG_DEBUG.printf("Sound %s loaded.", SoundFiles[sound_file_index].name);
+ 
+   return true;
+diff --git a/sndlib/sdlsound.h b/sndlib/sdlsound.h
+index eadd26f..f350f7f 100644
+--- a/sndlib/sdlsound.h
++++ b/sndlib/sdlsound.h
+@@ -101,6 +101,7 @@ public:
+   void PauseSounds() override;
+   void ResumeSounds() override;
+   bool CheckAndForceSoundDataAlloc(int sound_file_index) override;
++  void SoundStoreTrim(int keep);
+ 
+   // Begin sound frame
+   void SoundStartFrame() override;
+diff --git a/stream_audio/streamaudio.cpp b/stream_audio/streamaudio.cpp
+index 9b3d3d7..84820c6 100644
+--- a/stream_audio/streamaudio.cpp
++++ b/stream_audio/streamaudio.cpp
+@@ -182,8 +182,9 @@ static AudioStream User_audio_stream;
+ llsSystem *AudioStream::m_ll_sndsys = nullptr;
+ AudioStream *AudioStream::m_streams[STRM_LIMIT];
+ int AudioStream::m_thisid = -1;
+-#define SAMPLES_PER_STREAM_SHORT_BUF 22050
+-#define SAMPLES_PER_STREAM_BUF 44100
++// Were 22050 and 44100 (four buffers of 2 seconds).  Now four buffers of 0.19 seconds at 22 kHz.
++#define SAMPLES_PER_STREAM_SHORT_BUF 4096
++#define SAMPLES_PER_STREAM_BUF 4096
+ //	sets the low-level sound object
+ void AudioStream::InitSystem(llsSystem *sndsys) {
+   int i;

@@ -6,3 +6,4 @@ build*/
 callgrind.*
 run/
 *.log
+work/

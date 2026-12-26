@@ -1,0 +1,324 @@
+From f87ef0f3beb0d1a2c2dca631329d5ae4eb414c50 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:31:58 +0100
+Subject: [PATCH 05/36] Collision lists: computed for one room at a time, kept
+ in one exact block per room
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/BOA.cpp       | 83 +++++++++++++++++++++---------------------
+ Descent3/LoadLevel.cpp | 16 +++-----
+ Descent3/room.cpp      | 43 +++++++++++++++++-----
+ Descent3/room.h        |  2 +
+ 4 files changed, 82 insertions(+), 62 deletions(-)
+
+diff --git a/Descent3/BOA.cpp b/Descent3/BOA.cpp
+index 2b155d7..5ba7cc3 100644
+--- a/Descent3/BOA.cpp
++++ b/Descent3/BOA.cpp
+@@ -2138,12 +2138,21 @@ void ComputeAABB(bool f_full) {
+       }
+     }
+ 
++    // All steps below work on one room.  They run for one room at a time, so that the temporary region lists (200 lists
++    // of num_faces entries) exist for one room only and not for the whole level.
+     int16_t *num_structs_per_room = (int16_t *)mem_malloc((Highest_room_index + 1) * sizeof(int16_t));
+     int16_t **r_struct_list;
+ 
+     // Allocate the structure that tells what struct each face is in
+     r_struct_list = (int16_t **)mem_malloc((Highest_room_index + 1) * sizeof(int16_t *));
+-    for (i = 0; i <= Highest_room_index; i++) {
++
++    int16_t count;
++
++    BOA_AABB_checksum = cur_check;
++    LOG_DEBUG << "Computing AABB's (full)!";
++
++    for (int cur_room = 0; cur_room <= Highest_room_index; cur_room++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         if (BOA_AABB_ROOM_checksum[i] != 0 && BOA_AABB_ROOM_checksum[i] == computed_room_check[i])
+           continue;
+@@ -2152,12 +2161,7 @@ void ComputeAABB(bool f_full) {
+       }
+     }
+ 
+-    int16_t count;
+-
+-    BOA_AABB_checksum = cur_check;
+-    LOG_DEBUG << "Computing AABB's (full)!";
+-
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       Current_sort_room = i;
+       if (Rooms[i].used) {
+         float average_y;
+@@ -2230,7 +2234,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Determine number of independent structures and classify each face
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         room *rp = &Rooms[i];
+         int num_struct = 0;
+@@ -2305,7 +2309,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Determine Area of each region for external shell remap
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         room *rp = &Rooms[i];
+ 
+@@ -2383,7 +2387,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Breaks up the main shell by cube and pushes faces into the appropriate region list
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         int x;
+         Current_sort_room = i;
+@@ -2398,15 +2402,7 @@ void ComputeAABB(bool f_full) {
+         int nonpart = 0;
+ 
+         if (rp->num_bbf_regions != 0) {
+-          for (x = 0; x < rp->num_bbf_regions; x++) {
+-            mem_free(rp->bbf_list[x]);
+-          }
+-          mem_free(rp->bbf_list);
+-          mem_free(rp->num_bbf);
+-          mem_free(rp->bbf_list_min_xyz);
+-          mem_free(rp->bbf_list_max_xyz);
+-          mem_free(rp->bbf_list_sector);
+-          rp->num_bbf_regions = 0;
++          RoomFreeRegions(rp);
+         }
+ 
+         // temporary malloc
+@@ -2630,8 +2626,7 @@ void ComputeAABB(bool f_full) {
+       }
+     }
+ 
+-    mem_free(num_structs_per_room);
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         if (BOA_AABB_ROOM_checksum[i] != 0 && BOA_AABB_ROOM_checksum[i] == computed_room_check[i])
+           continue;
+@@ -2639,12 +2634,9 @@ void ComputeAABB(bool f_full) {
+         mem_free(r_struct_list[i]);
+       }
+     }
+-    mem_free(r_struct_list);
+-    num_structs_per_room = nullptr;
+-    r_struct_list = nullptr;
+ 
+     // Finds the min/max of each region
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         room *rp = &Rooms[i];
+ 
+@@ -2681,7 +2673,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Remove unnecessary groups
+-    for (count = 0; count <= Highest_room_index; count++) {
++    for (count = cur_room; count <= cur_room; count++) {
+       if (Rooms[count].used) {
+         if (BOA_AABB_ROOM_checksum[count] != 0 && BOA_AABB_ROOM_checksum[count] == computed_room_check[count])
+           continue;
+@@ -2709,7 +2701,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Sub-divide structures
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         room *rp = &Rooms[i];
+         int original_bbf_regions = rp->num_bbf_regions;
+@@ -2805,7 +2797,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Remove unnecessary groups
+-    for (count = 0; count <= Highest_room_index; count++) {
++    for (count = cur_room; count <= cur_room; count++) {
+       if (Rooms[count].used) {
+         if (BOA_AABB_ROOM_checksum[count] != 0 && BOA_AABB_ROOM_checksum[count] == computed_room_check[count])
+           continue;
+@@ -2833,7 +2825,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Finds the min/max of each region
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         room *rp = &Rooms[i];
+ 
+@@ -2870,7 +2862,7 @@ void ComputeAABB(bool f_full) {
+     }
+ 
+     // Remaps all the regions to their best sectors
+-    for (i = 0; i <= Highest_room_index; i++) {
++    for (i = cur_room; i <= cur_room; i++) {
+       if (Rooms[i].used) {
+         room *rp = &Rooms[i];
+         vector min_xyz = rp->bbf_min_xyz;
+@@ -2926,27 +2918,36 @@ void ComputeAABB(bool f_full) {
+ 
+     // Reallocate remaining data structures
+     // Remove extra slots
+-    for (count = 0; count <= Highest_room_index; count++) {
++    for (count = cur_room; count <= cur_room; count++) {
+       if (Rooms[count].used) {
+         room *rp = &Rooms[count];
+         if (BOA_AABB_ROOM_checksum[count] != 0 && BOA_AABB_ROOM_checksum[count] == computed_room_check[count])
+           continue;
+ 
++        // Move the lists into one exact block
++        room old = *rp;
++        RoomAllocRegions(rp, old.num_bbf_regions, old.num_bbf);
+         for (j = 0; j < rp->num_bbf_regions; j++) {
+-          rp->bbf_list[j] = (int16_t *)mem_realloc(rp->bbf_list[j], (sizeof(int16_t) * rp->num_bbf[j]));
+-        }
+-        for (j = rp->num_bbf_regions; j < MAX_REGIONS_PER_ROOM; j++) {
+-          mem_free(rp->bbf_list[j]);
++          memcpy(rp->bbf_list[j], old.bbf_list[j], sizeof(int16_t) * rp->num_bbf[j]);
++          rp->bbf_list_min_xyz[j] = old.bbf_list_min_xyz[j];
++          rp->bbf_list_max_xyz[j] = old.bbf_list_max_xyz[j];
++          rp->bbf_list_sector[j] = old.bbf_list_sector[j];
+         }
+ 
+-        rp->bbf_list = (int16_t **)mem_realloc(rp->bbf_list, rp->num_bbf_regions * sizeof(int16_t *));
+-        rp->num_bbf = (int16_t *)mem_realloc(rp->num_bbf, rp->num_bbf_regions * sizeof(int16_t));
+-        rp->bbf_list_min_xyz = (vector *)mem_realloc(rp->bbf_list_min_xyz, rp->num_bbf_regions * sizeof(vector));
+-        rp->bbf_list_max_xyz = (vector *)mem_realloc(rp->bbf_list_max_xyz, rp->num_bbf_regions * sizeof(vector));
+-        rp->bbf_list_sector =
+-            (uint8_t *)mem_realloc(rp->bbf_list_sector, rp->num_bbf_regions * sizeof(uint8_t));
++        for (j = 0; j < MAX_REGIONS_PER_ROOM; j++) {
++          mem_free(old.bbf_list[j]);
++        }
++        mem_free(old.bbf_list);
++        mem_free(old.num_bbf);
++        mem_free(old.bbf_list_min_xyz);
++        mem_free(old.bbf_list_max_xyz);
++        mem_free(old.bbf_list_sector);
+       }
+     }
++    } // cur_room
++
++    mem_free(num_structs_per_room);
++    mem_free(r_struct_list);
+ 
+     //	// Print out remaining groups
+     //	for(count = 0; count <= Highest_room_index; count++)
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index c97f16b..f483a7d 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -1238,6 +1238,7 @@
+  */
+ 
+ #include <algorithm>
++#include <vector>
+ #include <cerrno>
+ #include <cstring>
+ #include <cstdlib>
+@@ -3145,17 +3146,10 @@ void ReadRoomAABBChunk(CFILE *fp, int version) {
+       Rooms[i].bbf_max_xyz.y() = cf_ReadFloat(fp);
+       Rooms[i].bbf_max_xyz.z() = cf_ReadFloat(fp);
+ 
+-      Rooms[i].num_bbf_regions = cf_ReadShort(fp);
+-      Rooms[i].num_bbf = mem_rmalloc<int16_t>(Rooms[i].num_bbf_regions);
+-      Rooms[i].bbf_list = mem_rmalloc<int16_t *>(Rooms[i].num_bbf_regions);
+-      Rooms[i].bbf_list_min_xyz = mem_rmalloc<vector>(Rooms[i].num_bbf_regions);
+-      Rooms[i].bbf_list_max_xyz = mem_rmalloc<vector>(Rooms[i].num_bbf_regions);
+-      Rooms[i].bbf_list_sector = mem_rmalloc<uint8_t>(Rooms[i].num_bbf_regions);
+-
+-      for (j = 0; j < Rooms[i].num_bbf_regions; j++) {
+-        Rooms[i].num_bbf[j] = cf_ReadShort(fp);
+-        Rooms[i].bbf_list[j] = mem_rmalloc<int16_t>(Rooms[i].num_bbf[j]);
+-      }
++      std::vector<int16_t> num_bbf(cf_ReadShort(fp));
++      for (j = 0; j < (int)num_bbf.size(); j++)
++        num_bbf[j] = cf_ReadShort(fp);
++      RoomAllocRegions(&Rooms[i], num_bbf.size(), num_bbf.data());
+ 
+       for (j = 0; j < Rooms[i].num_bbf_regions; j++) {
+         for (k = 0; k < Rooms[i].num_bbf[j]; k++) {
+diff --git a/Descent3/room.cpp b/Descent3/room.cpp
+index f8f4b0f..7c2f690 100644
+--- a/Descent3/room.cpp
++++ b/Descent3/room.cpp
+@@ -647,6 +647,38 @@ int FindPointRoom(vector *pnt) {
+   return -1;
+ }
+ 
++// Allocates the collision region lists of a room in one block of the exact size.  Fills in num_bbf and the list pointers.
++void RoomAllocRegions(room *rp, int num_regions, const int16_t *num_bbf) {
++  size_t indices = 0;
++  for (int i = 0; i < num_regions; i++)
++    indices += num_bbf[i];
++
++  uint8_t *p = (uint8_t *)mem_malloc(num_regions * (sizeof(int16_t *) + 2 * sizeof(vector) + sizeof(int16_t) + 1) +
++                                     indices * sizeof(int16_t));
++  rp->num_bbf_regions = num_regions;
++  rp->bbf_list = (int16_t **)p; // the start of the block: RoomFreeRegions() frees it
++  p += num_regions * sizeof(int16_t *);
++  rp->bbf_list_min_xyz = (vector *)p;
++  p += num_regions * sizeof(vector);
++  rp->bbf_list_max_xyz = (vector *)p;
++  p += num_regions * sizeof(vector);
++  rp->num_bbf = (int16_t *)p;
++  p += num_regions * sizeof(int16_t);
++  for (int i = 0; i < num_regions; i++) {
++    rp->num_bbf[i] = num_bbf[i];
++    rp->bbf_list[i] = (int16_t *)p;
++    p += num_bbf[i] * sizeof(int16_t);
++  }
++  rp->bbf_list_sector = p;
++}
++
++void RoomFreeRegions(room *rp) {
++  if (rp->num_bbf_regions)
++    mem_free(rp->bbf_list);
++  rp->bbf_list = nullptr;
++  rp->num_bbf_regions = 0;
++}
++
+ // Frees a room, deallocating its memory and marking it as unused
+ void FreeRoom(room *rp) {
+   int i;
+@@ -664,16 +696,7 @@ void FreeRoom(room *rp) {
+   RoomMemFree(rp->verts);
+ 
+   if (rp->num_bbf_regions) {
+-    for (i = 0; i < rp->num_bbf_regions; i++) {
+-      mem_free(rp->bbf_list[i]);
+-    }
+-    mem_free(rp->bbf_list);
+-    mem_free(rp->num_bbf);
+-    mem_free(rp->bbf_list_min_xyz);
+-    mem_free(rp->bbf_list_max_xyz);
+-    mem_free(rp->bbf_list_sector);
+-
+-    rp->num_bbf_regions = 0;
++    RoomFreeRegions(rp);
+   }
+ 
+   BNode_FreeRoom(rp);
+diff --git a/Descent3/room.h b/Descent3/room.h
+index a0fb63a..e932fc1 100644
+--- a/Descent3/room.h
++++ b/Descent3/room.h
+@@ -442,6 +442,8 @@ void InitRoom(room *rp, int nverts, int nfaces, int nportals);
+ void InitRoomFace(face *fp, int nverts);
+ 
+ // Frees a room, deallocating its memory and marking it as unused
++void RoomAllocRegions(room *rp, int num_regions, const int16_t *num_bbf);
++void RoomFreeRegions(room *rp);
+ void FreeRoom(room *rp);
+ 
+ // Frees all the rooms currently in use, deallocating their memory and marking them as unused

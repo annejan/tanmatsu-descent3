@@ -1,0 +1,58 @@
+From f54d6e6a731bc0a5afae0ca76de52ac495cf10b8 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:36:33 +0100
+Subject: [PATCH 12/36] Scout: what a level holds
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/scout_tour.cpp | 30 ++++++++++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 5fdef05..87cdff2 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -10,6 +10,9 @@
+ #include <vector>
+ 
+ #include "bitmap.h"
++#include "polymodel.h"
++#include "lightmap_info.h"
++#include "Mission.h"
+ #include "scout.h"
+ #include "config.h"
+ #include "gamecinematics.h"
+@@ -196,6 +199,33 @@ void scout_tour_step(long game_frame) {
+                 (unsigned)o.flags, (double)o.pos.x(), (double)o.pos.y(), (double)o.pos.z(), o.shields);
+       }
+     }
++    static int stat_level = -1;
++    if (stat_level != Current_mission.cur_level) { // what the level holds, for the size of its tables
++      stat_level = Current_mission.cur_level;
++      int m = 0, sub = 0, v = 0, fc = 0, fv = 0, ka = 0, kp = 0, ticks = 0, al = 0, obj = 0;
++      for (int i = 0; i < MAX_POLY_MODELS; i++) {
++        const poly_model &pm = Poly_models[i];
++        if (!pm.used || (pm.flags & PMF_NOT_RESIDENT))
++          continue;
++        m++;
++        for (int k = 0; k < pm.n_models; k++) {
++          const bsp_info &b = pm.submodel[k];
++          sub++, v += b.nverts, fc += b.num_faces, ka += b.num_key_angles + 1, kp += b.num_key_pos + 1;
++          if (pm.flags & PMF_TIMED)
++            ticks += 2 * (pm.frame_max - pm.frame_min);
++          if (pm.flags & PMF_ALPHA)
++            al += b.nverts;
++          for (int q = 0; q < b.num_faces; q++)
++            fv += b.faces[q].nverts;
++        }
++      }
++      for (int i = 0; i <= Highest_object_index; i++)
++        obj += Objects[i].type != OBJ_NONE;
++      fprintf(f, "M level %d models %d submodels %d verts %d alpha %d faces %d faceverts %d anglekeys %d poskeys %d ticks %d "
++                 "objects %d highest %d lmi %d rooms %d sizeof object %d bsp_info %d polyface %d\n",
++              stat_level, m, sub, v, al, fc, fv, ka, kp, ticks, obj, Highest_object_index, Num_of_lightmap_info,
++              Highest_room_index + 1, (int)sizeof(object), (int)sizeof(bsp_info), (int)sizeof(polyface));
++    }
+     static int pageins, pagein_bytes;
+     fprintf(f, "B %ld store %d pageins %d bytes %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
+             Bitmap_store_pagein_bytes - pagein_bytes);

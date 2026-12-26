@@ -1,0 +1,573 @@
+From 14f1d9bb8087e09f1c6f058d56a6dbb7878fe2e3 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:34:47 +0100
+Subject: [PATCH 09/36] Terrain: normals computed from the heights, rotated
+ points only for the cells and rooms of a frame
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/AImain.cpp          |   2 +-
+ Descent3/TerrainSearch.cpp   |   4 +-
+ Descent3/gamesequence.cpp    |   1 +
+ Descent3/render.cpp          |  19 ++-
+ Descent3/terrain.cpp         | 216 +++++------------------------------
+ Descent3/terrain.h           |   8 +-
+ lib/pagedtable.h             |  60 ++++++++++
+ physics/findintersection.cpp |   4 +-
+ physics/physics.cpp          |   4 +-
+ 9 files changed, 113 insertions(+), 205 deletions(-)
+ create mode 100644 lib/pagedtable.h
+
+diff --git a/Descent3/AImain.cpp b/Descent3/AImain.cpp
+index d8342fc..848ba9d 100644
+--- a/Descent3/AImain.cpp
++++ b/Descent3/AImain.cpp
+@@ -2045,7 +2045,7 @@ bool goal_do_avoid_walls(object *obj, vector *mdir) {
+       ComputeTerrainSegmentCenter(&fpnt, cur_node);
+ 
+       vector normal =
+-          TerrainNormals[MAX_TERRAIN_LOD - 1][cur_node].normal1 + TerrainNormals[MAX_TERRAIN_LOD - 1][cur_node].normal2;
++          GetTerrainNormals(cur_node).normal1 + GetTerrainNormals(cur_node).normal2;
+       vm_NormalizeVector(&normal);
+ 
+       if (vm_Dot3Product(obj->mtype.phys_info.velocity, normal) <= 0.0f) {
+diff --git a/Descent3/TerrainSearch.cpp b/Descent3/TerrainSearch.cpp
+index 2984fa8..077c7f1 100644
+--- a/Descent3/TerrainSearch.cpp
++++ b/Descent3/TerrainSearch.cpp
+@@ -770,9 +770,9 @@ float GetTerrainGroundPoint(vector *pos, vector *normal) {
+   pnt.z() -= (z * TERRAIN_SIZE);
+ 
+   if (pnt.x() > pnt.z())
+-    norm = TerrainNormals[MAX_TERRAIN_LOD - 1][t].normal2;
++    norm = GetTerrainNormals(t).normal2;
+   else
+-    norm = TerrainNormals[MAX_TERRAIN_LOD - 1][t].normal1;
++    norm = GetTerrainNormals(t).normal1;
+ 
+   // Do plane equation on x,z and then interpolate y
+   y = ((pnt.x() * norm.x()) + (pnt.z() * norm.z())) / norm.y();
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index e20ab6a..b8d45b6 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1213,6 +1213,7 @@ bool GameSequencer() {
+         scout_tour_hook = scout_tour_step;
+         scout_game_frame(GameFrame);
+         bm_StoreFrame();
++        World_point_buffer.reset();
+       }
+       break;
+ 
+diff --git a/Descent3/render.cpp b/Descent3/render.cpp
+index 98d6ac9..dc2c510 100644
+--- a/Descent3/render.cpp
++++ b/Descent3/render.cpp
+@@ -29,6 +29,7 @@
+  * $NoKeywords: $
+  */
+ 
++#include <vector>
+ #include <algorithm>
+ #include <cstdlib>
+ #include <cstring>
+@@ -584,9 +585,8 @@ void MarkFacesForRendering(int roomnum, clip_wnd *wnd) {
+     // Else go through and figure out which ones are visible from the current portal
+     if (rp->mirror_face == -1 || !Detail_settings.Mirrored_surfaces) {
+       // Do pointer dereferencing instead of array lookup for speed reasons
+-      g3Point *pnt = &World_point_buffer[rp->wpb_index];
+-      for (i = 0; i < rp->num_verts; i++, pnt++) {
+-        Room_clips[i] = clip2d(pnt, wnd);
++      for (i = 0; i < rp->num_verts; i++) {
++        Room_clips[i] = clip2d(&World_point_buffer[rp->wpb_index + i], wnd);
+       }
+       face *fp = &rp->faces[0];
+       for (i = 0; i < rp->num_faces; i++, fp++) {
+@@ -599,9 +599,8 @@ void MarkFacesForRendering(int roomnum, clip_wnd *wnd) {
+     } else {
+       if (rp->flags & RF_MIRROR_VISIBLE) // If this room is already mirror, just return
+         return;
+-      g3Point *pnt = &World_point_buffer[rp->wpb_index];
+-      for (i = 0; i < rp->num_verts; i++, pnt++) {
+-        Room_clips[i] = clip2d(pnt, wnd);
++      for (i = 0; i < rp->num_verts; i++) {
++        Room_clips[i] = clip2d(&World_point_buffer[rp->wpb_index + i], wnd);
+       }
+       int done = 0;
+       face *fp;
+@@ -2805,13 +2804,13 @@ void BuildMirroredRoomList() {
+ 
+   BuildMirroredRoomListSub(Mirror_room, &new_wnd);
+ }
+-vector mirror_dest_vecs[MAX_VERTS_PER_ROOM];
+-g3Point mirror_save_points[MAX_VERTS_PER_ROOM];
+ // Renders a mirror flipped about the mirrored plane
+ void RenderMirroredRoom(room *rp) {
+   int i;
+   uint16_t save_flags[MAX_FACES_PER_ROOM];
+   bool restore_index = true;
++  std::vector<vector> mirror_dest_vecs(rp->num_verts);
++  std::vector<g3Point> mirror_save_points(rp->wpb_index == -1 ? 0 : rp->num_verts);
+ 
+   // Save old rotated points
+   if (rp->wpb_index == -1) {
+@@ -2846,13 +2845,13 @@ void RenderMirroredRoom(room *rp) {
+   vector revnorm = -*norm;
+   g3_SetCustomClipPlane(1, mirror_vec, &revnorm);
+ 
+-  RotateRoomPoints(rp, mirror_dest_vecs);
++  RotateRoomPoints(rp, mirror_dest_vecs.data());
+ 
+   // Mark facing faces
+   int save_frame = Facing_visited[rp - Rooms];
+   Facing_visited[rp - Rooms] = 0;
+ 
+-  MarkFacingFaces(rp - Rooms, mirror_dest_vecs);
++  MarkFacingFaces(rp - Rooms, mirror_dest_vecs.data());
+   Facing_visited[rp - Rooms] = save_frame;
+   // Render the mirror room
+   rend_SetColorModel(CM_MONO);
+diff --git a/Descent3/terrain.cpp b/Descent3/terrain.cpp
+index 5a62e06..8e89316 100644
+--- a/Descent3/terrain.cpp
++++ b/Descent3/terrain.cpp
+@@ -65,7 +65,7 @@ int TerrainLightmaps[4];
+ terrain_render_info Terrain_list[MAX_CELLS_TO_RENDER];
+ 
+ uint16_t *Terrain_rotate_list; // which points have been sub/rotated this frame
+-g3Point *World_point_buffer; // Rotated points
++FrameTable<g3Point, TERRAIN_WIDTH * TERRAIN_DEPTH> World_point_buffer; // Rotated points
+ 
+ // The min/max values for a particular region of terrain
+ uint8_t *Terrain_min_height_int[7];
+@@ -76,7 +76,6 @@ uint8_t *Terrain_max_height_int[7];
+ uint8_t Terrain_dynamic_table[TERRAIN_WIDTH * TERRAIN_DEPTH];
+ 
+ // Terrain normals depending on LOD
+-terrain_normals *TerrainNormals[MAX_TERRAIN_LOD];
+ 
+ // Max deltas per terrain lod block
+ float *TerrainDeltaBlocks[MAX_TERRAIN_LOD];
+@@ -430,48 +429,6 @@ void DeformTerrainPoint(int x, int z, int change_height) {
+       }
+     }
+   }
+-
+-  // Update normals
+-
+-  for (i = sz; i <= z; i++) {
+-    for (int t = sx; t <= x; t++) {
+-      vector a, b, c;
+-      terrain_segment *tseg0 = &Terrain_seg[i * TERRAIN_WIDTH + t];
+-      terrain_segment *tseg1 = &Terrain_seg[(i + 1) * TERRAIN_WIDTH + t];
+-      terrain_segment *tseg2 = &Terrain_seg[((i + 1) * TERRAIN_WIDTH) + t + 1];
+-      terrain_segment *tseg3 = &Terrain_seg[(i * TERRAIN_WIDTH) + t + 1];
+-
+-      // Do upper left triangle
+-      a.x() = t * TERRAIN_SIZE;
+-      a.y() = tseg0->y;
+-      a.z() = i * TERRAIN_SIZE;
+-
+-      b.x() = t * TERRAIN_SIZE;
+-      b.y() = tseg1->y;
+-      b.z() = (i + 1) * TERRAIN_SIZE;
+-
+-      c.x() = (t + 1) * TERRAIN_SIZE;
+-      c.y() = tseg2->y;
+-      c.z() = (i + 1) * TERRAIN_SIZE;
+-
+-      vm_GetNormal(&TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal1, &a, &b, &c);
+-
+-      // Now do lower right triangle
+-      a.x() = t * TERRAIN_SIZE;
+-      a.y() = tseg0->y;
+-      a.z() = i * TERRAIN_SIZE;
+-
+-      b.x() = (t + 1) * TERRAIN_SIZE;
+-      b.y() = tseg2->y;
+-      b.z() = (i + 1) * TERRAIN_SIZE;
+-
+-      c.x() = (t + 1) * TERRAIN_SIZE;
+-      c.y() = tseg3->y;
+-      c.z() = (i)*TERRAIN_SIZE;
+-
+-      vm_GetNormal(&TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal2, &a, &b, &c);
+-    }
+-  }
+ }
+ 
+ void UpdateSingleTerrainLightmap(int which);
+@@ -508,9 +465,9 @@ void DeformTerrain(vector *pos, int depth, float size) {
+     for (t = startx; t <= endx; t++, cur_vec.x() += TERRAIN_SIZE) {
+       terrain_segment *tseg = &Terrain_seg[i * TERRAIN_WIDTH + t];
+ 
+-      if (vm_Dot3Product(up_vec, TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal1) < .5)
++      if (vm_Dot3Product(up_vec, GetTerrainNormals(i * TERRAIN_WIDTH + t).normal1) < .5)
+         continue; // not flat enough
+-      if (vm_Dot3Product(up_vec, TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal2) < .5)
++      if (vm_Dot3Product(up_vec, GetTerrainNormals(i * TERRAIN_WIDTH + t).normal2) < .5)
+         continue; // not flat enough
+ 
+       float dist = 1.0 - (vm_VectorDistanceQuick(&local_pos, &cur_vec) / max_dist);
+@@ -547,61 +504,36 @@ void DeformTerrain(vector *pos, int depth, float size) {
+   }
+ }
+ 
+-// Builds normals for the currently loaded terrain
+-void BuildTerrainNormals() {
+-  int i, t, l, z, x;
+-  vector a, b, c;
+-  int simplemul;
+-  vector up_norm = {0, 1.0, 0};
++// The normals follow from the heights, so there is no table of them (it was 1.5 MB)
++void BuildTerrainNormals() {}
+ 
+-  // Set all to be initially up
+-  for (i = 0; i < TERRAIN_WIDTH * TERRAIN_DEPTH; i++) {
+-    TerrainNormals[MAX_TERRAIN_LOD - 1][i].normal1 = up_norm;
+-    TerrainNormals[MAX_TERRAIN_LOD - 1][i].normal2 = up_norm;
++terrain_normals GetTerrainNormals(int cell) {
++  terrain_normals r;
++  int i = cell / TERRAIN_WIDTH, t = cell % TERRAIN_WIDTH;
++  if (cell < 0 || i >= TERRAIN_DEPTH - 1 || t >= TERRAIN_WIDTH - 1) {
++    r.normal1 = r.normal2 = vector{0, 1.0, 0};
++    return r;
+   }
++  vector a, b, c, d;
++  a.x() = t * TERRAIN_SIZE;
++  a.y() = Terrain_seg[i * TERRAIN_WIDTH + t].y;
++  a.z() = i * TERRAIN_SIZE;
+ 
+-  for (l = MAX_TERRAIN_LOD - 1; l < MAX_TERRAIN_LOD; l++) {
+-    simplemul = 1 << ((MAX_TERRAIN_LOD - 1) - l);
+-
+-    for (z = 0, i = 0; i < TERRAIN_DEPTH - simplemul; i += simplemul, z++) {
+-      for (x = 0, t = 0; t < TERRAIN_WIDTH - simplemul; t += simplemul, x++) {
+-        terrain_segment *tseg0 = &Terrain_seg[i * TERRAIN_WIDTH + t];
+-        terrain_segment *tseg1 = &Terrain_seg[(i + simplemul) * TERRAIN_WIDTH + t];
+-        terrain_segment *tseg2 = &Terrain_seg[((i + simplemul) * TERRAIN_WIDTH) + t + simplemul];
+-        terrain_segment *tseg3 = &Terrain_seg[(i * TERRAIN_WIDTH) + t + simplemul];
+-
+-        // Do upper left triangle
+-        a.x() = t * TERRAIN_SIZE;
+-        a.y() = tseg0->y;
+-        a.z() = i * TERRAIN_SIZE;
+-
+-        b.x() = t * TERRAIN_SIZE;
+-        b.y() = tseg1->y;
+-        b.z() = (i + simplemul) * TERRAIN_SIZE;
+-
+-        c.x() = (t + simplemul) * TERRAIN_SIZE;
+-        c.y() = tseg2->y;
+-        c.z() = (i + simplemul) * TERRAIN_SIZE;
+-
+-        vm_GetNormal(&TerrainNormals[l][z * (TERRAIN_WIDTH / simplemul) + x].normal1, &a, &b, &c);
+-
+-        // Now do lower right triangle
+-        a.x() = t * TERRAIN_SIZE;
+-        a.y() = tseg0->y;
+-        a.z() = i * TERRAIN_SIZE;
++  b.x() = t * TERRAIN_SIZE;
++  b.y() = Terrain_seg[(i + 1) * TERRAIN_WIDTH + t].y;
++  b.z() = (i + 1) * TERRAIN_SIZE;
+ 
+-        b.x() = (t + simplemul) * TERRAIN_SIZE;
+-        b.y() = tseg2->y;
+-        b.z() = (i + simplemul) * TERRAIN_SIZE;
++  c.x() = (t + 1) * TERRAIN_SIZE;
++  c.y() = Terrain_seg[(i + 1) * TERRAIN_WIDTH + t + 1].y;
++  c.z() = (i + 1) * TERRAIN_SIZE;
+ 
+-        c.x() = (t + simplemul) * TERRAIN_SIZE;
+-        c.y() = tseg3->y;
+-        c.z() = (i)*TERRAIN_SIZE;
++  d.x() = (t + 1) * TERRAIN_SIZE;
++  d.y() = Terrain_seg[i * TERRAIN_WIDTH + t + 1].y;
++  d.z() = (i)*TERRAIN_SIZE;
+ 
+-        vm_GetNormal(&TerrainNormals[l][z * (TERRAIN_WIDTH / simplemul) + x].normal2, &a, &b, &c);
+-      }
+-    }
+-  }
++  vm_GetNormal(&r.normal1, &a, &b, &c); // upper left triangle
++  vm_GetNormal(&r.normal2, &a, &c, &d); // lower right triangle
++  return r;
+ }
+ 
+ void GenerateTerrainLight() {
+@@ -615,7 +547,8 @@ void GenerateTerrainLight() {
+   vm_NormalizeVector(&camera_light);
+ 
+   for (i = 0; i < TERRAIN_WIDTH * TERRAIN_DEPTH; i++) {
+-    float dp = (-vm_DotProduct(&camera_light, &TerrainNormals[MAX_TERRAIN_LOD - 1][i].normal1) + 1.0) / 2;
++    vector normal = GetTerrainNormals(i).normal1;
++    float dp = (-vm_DotProduct(&camera_light, &normal) + 1.0) / 2;
+     Terrain_seg[i].l = Float_to_ubyte(dp);
+     Terrain_seg[i].r = Terrain_seg[i].l;
+     Terrain_seg[i].g = Terrain_seg[i].l;
+@@ -628,9 +561,6 @@ void GenerateTerrainLight() {
+ void CloseTerrain(void) {
+   int i;
+ 
+-  for (i = MAX_TERRAIN_LOD - 1; i < MAX_TERRAIN_LOD; i++)
+-    mem_free(TerrainNormals[i]);
+-
+   for (i = 0; i < 7; i++) {
+     if (Terrain_min_height_int[i])
+       mem_free(Terrain_min_height_int[i]);
+@@ -640,7 +570,6 @@ void CloseTerrain(void) {
+ 
+   if (!Dedicated_server) {
+     mem_free(Terrain_rotate_list);
+-    mem_free(World_point_buffer);
+ 
+     for (i = 0; i < MAX_TERRAIN_LOD - 1; i++)
+       mem_free(TerrainDeltaBlocks[i]);
+@@ -967,9 +896,6 @@ void InitTerrain(void) {
+     Terrain_rotate_list = (uint16_t *)mem_malloc(TERRAIN_WIDTH * TERRAIN_DEPTH * sizeof(uint16_t));
+     ASSERT(Terrain_rotate_list);
+ 
+-    World_point_buffer = mem_rmalloc<g3Point>(TERRAIN_WIDTH * TERRAIN_DEPTH);
+-    ASSERT(World_point_buffer);
+-
+     // Allocate space for lod delta tree and unique texture IDs
+     for (i = 0; i < MAX_TERRAIN_LOD - 1; i++) {
+       w = TERRAIN_WIDTH >> ((MAX_TERRAIN_LOD - 1) - i);
+@@ -979,16 +905,6 @@ void InitTerrain(void) {
+     }
+   }
+ 
+-  // Allocate space for lod normals
+-
+-  for (i = MAX_TERRAIN_LOD - 1; i < MAX_TERRAIN_LOD; i++) {
+-    w = TERRAIN_WIDTH >> ((MAX_TERRAIN_LOD - 1) - i);
+-    h = TERRAIN_DEPTH >> ((MAX_TERRAIN_LOD - 1) - i);
+-
+-    TerrainNormals[i] = mem_rmalloc<terrain_normals>(w * h);
+-    memset(TerrainNormals[i], 0, w * h * sizeof(terrain_normals));
+-  }
+-
+   // Allocate space for our min/max tables
+   for (i = 0; i < 7; i++) {
+     w = 1 << i;
+@@ -1138,75 +1054,5 @@ void UpdateTerrainLightmaps() {
+   }
+ }
+ 
+-// Builds the surface normal for terrain segment n
+-void BuildNormalForTerrainSegment(int n) {
+-  int i, t;
+-
+-  vector a, b, c;
+-
+-  if (n < 0 || n >= (TERRAIN_WIDTH - 1) * (TERRAIN_DEPTH - 1))
+-    return;
+-
+-  i = n / TERRAIN_WIDTH;
+-  t = n % TERRAIN_WIDTH;
+-
+-  a.x() = t * TERRAIN_SIZE;
+-  a.y() = Terrain_seg[(i * TERRAIN_WIDTH) + (t)].y;
+-  a.z() = i * TERRAIN_SIZE;
+-
+-  b.x() = t * TERRAIN_SIZE;
+-  b.y() = Terrain_seg[(i * TERRAIN_WIDTH) + (t + TERRAIN_WIDTH)].y;
+-  b.z() = (i + 1) * TERRAIN_SIZE;
+-
+-  c.x() = (t + 1) * TERRAIN_SIZE;
+-  c.y() = Terrain_seg[(i * TERRAIN_WIDTH) + (t + TERRAIN_WIDTH + 1)].y;
+-  c.z() = (i + 1) * TERRAIN_SIZE;
+-
+-  vm_GetNormal(&TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal1, &a, &b, &c);
+-
+-  a.x() = t * TERRAIN_SIZE;
+-  a.y() = Terrain_seg[(i * TERRAIN_WIDTH) + (t)].y;
+-  a.z() = i * TERRAIN_SIZE;
+-
+-  b.x() = (t + 1) * TERRAIN_SIZE;
+-  b.y() = Terrain_seg[(i * TERRAIN_WIDTH) + (t + TERRAIN_WIDTH + 1)].y;
+-  b.z() = (i + 1) * TERRAIN_SIZE;
+-
+-  c.x() = (t + 1) * TERRAIN_SIZE;
+-  c.y() = Terrain_seg[(i * TERRAIN_WIDTH) + (t + 1)].y;
+-  c.z() = (i)*TERRAIN_SIZE;
+-
+-  vm_GetNormal(&TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal2, &a, &b, &c);
+-}
+-
+-// Builds the vertex normal for terrain segment n
+-void BuildLightingNormalForSegment(int n) {
+-  int i, t, hback, vback;
+-  vector temp;
+-
+-  if (n < 0 || n >= (TERRAIN_WIDTH - 1) * (TERRAIN_DEPTH - 1))
+-    return;
+-
+-  i = n / TERRAIN_WIDTH;
+-  t = n % TERRAIN_WIDTH;
+-
+-  if (i == 0)
+-    vback = TERRAIN_DEPTH - 1;
+-  else
+-    vback = i - 1;
+-
+-  if (t == 0)
+-    hback = TERRAIN_WIDTH - 1;
+-  else
+-    hback = t - 1;
+-
+-  vm_MakeZero(&temp);
+-
+-  vm_AddVectors(&temp, &temp, &TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + hback].normal2);
+-  vm_AddVectors(&temp, &temp, &TerrainNormals[MAX_TERRAIN_LOD - 1][i * TERRAIN_WIDTH + t].normal2);
+-  vm_AddVectors(&temp, &temp, &TerrainNormals[MAX_TERRAIN_LOD - 1][(vback)*TERRAIN_WIDTH + hback].normal1);
+-  vm_AddVectors(&temp, &temp, &TerrainNormals[MAX_TERRAIN_LOD - 1][(vback)*TERRAIN_WIDTH + t].normal2);
+-
+-  vm_AverageVector(&temp, 4);
+-  //	vm_NormalizeVectorFast (&temp);
+-}
++void BuildNormalForTerrainSegment(int n) {}
++void BuildLightingNormalForSegment(int n) {}
+diff --git a/Descent3/terrain.h b/Descent3/terrain.h
+index 71f547d..28f9b30 100644
+--- a/Descent3/terrain.h
++++ b/Descent3/terrain.h
+@@ -19,6 +19,7 @@
+ #ifndef TERRAIN_H
+ #define TERRAIN_H
+ 
++#include "pagedtable.h"
+ #include "vecmat.h"
+ #include "pstypes.h"
+ #include "3d.h"
+@@ -41,7 +42,7 @@
+ 
+ #define MAX_LOD_SIZE (1 << (MAX_TERRAIN_LOD - 1))
+ 
+-#define MAX_CELLS_TO_RENDER 32768 // The maximum number of cells we can render in a frame
++#define MAX_CELLS_TO_RENDER 8192 // The maximum number of cells we can render in a frame
+ 
+ #define MAX_TERRAIN_HEIGHT 350.0f                              // Max height of our terrain
+ #define TERRAIN_HEIGHT_INCREMENT (MAX_TERRAIN_HEIGHT / 255.0f) // Incremental jumps
+@@ -179,7 +180,8 @@ struct terrain_normals {
+ };
+ 
+ extern uint8_t Terrain_dynamic_table[];
+-extern terrain_normals *TerrainNormals[MAX_TERRAIN_LOD];
++// The surface normals of both triangles of a cell, computed from the heights
++terrain_normals GetTerrainNormals(int cell);
+ 
+ // Occlusion data for knowing what to draw
+ extern uint8_t Terrain_occlusion_map[256][32];
+@@ -244,7 +246,7 @@ extern int Num_terrain_selected;
+ #endif
+ 
+ extern uint16_t *Terrain_rotate_list; // which points have been sub/rotated this frame
+-extern g3Point *World_point_buffer; // Rotated points
++extern FrameTable<g3Point, TERRAIN_WIDTH * TERRAIN_DEPTH> World_point_buffer; // Rotated points of this frame
+ 
+ #define TSEARCH_FOUND_TERRAIN 0
+ #define TSEARCH_FOUND_MINE 1
+diff --git a/lib/pagedtable.h b/lib/pagedtable.h
+new file mode 100644
+index 0000000..35603e5
+--- /dev/null
++++ b/lib/pagedtable.h
+@@ -0,0 +1,60 @@
++// Tables for a machine with little memory: the index space of the original array, memory only for the part in use.
++#pragma once
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++#include "mem.h"
++
++// table[i] works as in an array.  A page of zeros is allocated when an entry in it is first touched.  Entries never move.
++// A loop over all entries must ask has(i) first, or it allocates the whole table.
++template <class T, int N, int PAGE = 128> class PagedTable {
++  T *m_page[(N + PAGE - 1) / PAGE];
++
++public:
++  T &operator[](int i) {
++    T *&p = m_page[(unsigned)i / PAGE];
++    if (!p) {
++      p = (T *)mem_malloc(sizeof(T) * PAGE);
++      memset((void *)p, 0, sizeof(T) * PAGE);
++    }
++    return p[(unsigned)i % PAGE];
++  }
++  bool has(int i) const { return m_page[(unsigned)i / PAGE] != nullptr; }
++  int index_of(const T *e) const {
++    for (int i = 0; i < (N + PAGE - 1) / PAGE; i++)
++      if (m_page[i] && e >= m_page[i] && e < m_page[i] + PAGE)
++        return i * PAGE + (int)(e - m_page[i]);
++    return -1;
++  }
++  void clear() {
++    for (T *&p : m_page) {
++      mem_free(p);
++      p = nullptr;
++    }
++  }
++};
++
++// As PagedTable, for data that lives for one frame: reset() gives all pages back to a pool, so the memory is that of the
++// frame that used most.
++template <class T, int N, int PAGE = 16> class FrameTable {
++  static constexpr int PAGES = (N + PAGE - 1) / PAGE;
++  uint16_t m_map[PAGES]; // 0: none, else pool index + 1
++  T *m_pool[PAGES];
++  int m_used;
++
++public:
++  T &operator[](int i) {
++    uint16_t &m = m_map[(unsigned)i / PAGE];
++    if (!m) {
++      if (!m_pool[m_used])
++        m_pool[m_used] = (T *)mem_malloc(sizeof(T) * PAGE);
++      m = ++m_used;
++    }
++    return m_pool[m - 1][(unsigned)i % PAGE];
++  }
++  void reset() {
++    memset(m_map, 0, sizeof m_map);
++    m_used = 0;
++  }
++};
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index b883067..15aecda 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -3898,7 +3898,7 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+           vertex_ptr_list[1] = &vlist[1];
+           vertex_ptr_list[2] = &vlist[2];
+ 
+-          face_normal = TerrainNormals[MAX_TERRAIN_LOD - 1][cur_node].normal2;
++          face_normal = GetTerrainNormals(cur_node).normal2;
+ 
+         } else {
+           int cellnum_upper = cur_node + TERRAIN_WIDTH;
+@@ -3926,7 +3926,7 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+           vertex_ptr_list[1] = &vlist[1];
+           vertex_ptr_list[2] = &vlist[2];
+ 
+-          face_normal = TerrainNormals[MAX_TERRAIN_LOD - 1][cur_node].normal1;
++          face_normal = GetTerrainNormals(cur_node).normal1;
+         }
+ 
+         // Did we hit this face?
+diff --git a/physics/physics.cpp b/physics/physics.cpp
+index b0e5790..6a4b106 100644
+--- a/physics/physics.cpp
++++ b/physics/physics.cpp
+@@ -1769,8 +1769,8 @@ bool PhysComputeWalkerPosOrient(object *obj, vector *pos, matrix *orient) {
+ }
+ 
+ bool IsNodeValid(int cell, float min_vert_dot) {
+-  if (TerrainNormals[MAX_TERRAIN_LOD - 1][cell].normal1.y() >= min_vert_dot &&
+-      TerrainNormals[MAX_TERRAIN_LOD - 1][cell].normal2.y() >= min_vert_dot)
++  if (GetTerrainNormals(cell).normal1.y() >= min_vert_dot &&
++      GetTerrainNormals(cell).normal2.y() >= min_vert_dot)
+     return true;
+   else
+     return false;

@@ -1,0 +1,302 @@
+From 4e7ff1797c8d6000667288b460cd3ee9a2e15ba5 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:47:51 +0100
+Subject: [PATCH 16/36] Polygon models: 16-bit texture coordinates and vertex
+ normals, alpha only where used, no stored face boxes
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gauges.cpp      |  2 +-
+ Descent3/lighting.cpp    |  8 +++--
+ lib/polymodel_external.h | 56 ++++++++++++++++++++++++------
+ model/newstyle.cpp       |  2 +-
+ model/polymodel.cpp      | 75 ++++++++++++----------------------------
+ physics/newstyle_fi.cpp  |  4 ++-
+ 6 files changed, 79 insertions(+), 68 deletions(-)
+
+diff --git a/Descent3/gauges.cpp b/Descent3/gauges.cpp
+index 2cc9f8a..062ee45 100644
+--- a/Descent3/gauges.cpp
++++ b/Descent3/gauges.cpp
+@@ -938,7 +938,7 @@ int GetFirstVert(bsp_info *sm) {
+   int first_vert = -1;
+ 
+   for (i = 0; i < 4 && first_vert == -1; i++) {
+-    if (sm->alpha[face->vertnums[i]] < .5)
++    if (sm->alpha && sm->alpha[face->vertnums[i]] < .5)
+       first_vert = i;
+   }
+ 
+diff --git a/Descent3/lighting.cpp b/Descent3/lighting.cpp
+index 28f9e45..8c69c24 100644
+--- a/Descent3/lighting.cpp
++++ b/Descent3/lighting.cpp
+@@ -635,9 +635,11 @@ void ApplyLightingToSubmodel(object *obj, poly_model *pm, bsp_info *sm, float li
+   // Now the Light_position is in the submodels frame of reference
+   for (i = 0; i < sm->num_faces; i++) {
+     // check to see if this face is within reach
+-    if (Light_max_xyz.y() < sm->face_min[i].y() || sm->face_max[i].y() < Light_min_xyz.y() ||
+-        Light_max_xyz.x() < sm->face_min[i].x() || sm->face_max[i].x() < Light_min_xyz.x() ||
+-        Light_max_xyz.z() < sm->face_min[i].z() || sm->face_max[i].z() < Light_min_xyz.z())
++    vector face_min, face_max;
++    ModelFaceBox(sm, &sm->faces[i], &face_min, &face_max);
++    if (Light_max_xyz.y() < face_min.y() || face_max.y() < Light_min_xyz.y() ||
++        Light_max_xyz.x() < face_min.x() || face_max.x() < Light_min_xyz.x() ||
++        Light_max_xyz.z() < face_min.z() || face_max.z() < Light_min_xyz.z())
+       continue;
+ 
+     // Ok, now we know that this light touches this face
+diff --git a/lib/polymodel_external.h b/lib/polymodel_external.h
+index cfe1a48..25a56f2 100644
+--- a/lib/polymodel_external.h
++++ b/lib/polymodel_external.h
+@@ -131,16 +131,42 @@ struct lightmap_object {
+ 
+ };
+ 
++// Texture coordinate in 16 bits: -32 to 32 in steps of 1/1024
++struct model_uv {
++  int16_t raw;
++  operator float() const { return raw * (1.0f / 1024); }
++  model_uv &operator=(float f) {
++    f = f * 1024 + (f < 0 ? -0.5f : 0.5f);
++    raw = f < -32768 ? -32768 : f > 32767 ? 32767 : (int16_t)f;
++    return *this;
++  }
++};
++// Unit vector in 3 x 16 bits
++struct model_normal {
++  int16_t raw[3];
++  operator vector() const {
++    vector v;
++    v.x() = raw[0] * (1.0f / 32767), v.y() = raw[1] * (1.0f / 32767), v.z() = raw[2] * (1.0f / 32767);
++    return v;
++  }
++  model_normal &operator=(const vector &v) {
++    const float f[3] = {v.x(), v.y(), v.z()};
++    for (int i = 0; i < 3; i++)
++      raw[i] = f[i] <= -1 ? -32767 : f[i] >= 1 ? 32767 : (int16_t)(f[i] * 32767);
++    return *this;
++  }
++};
++
+ struct polyface {
+-  int8_t nverts;
+   int16_t *vertnums;
+-  float *u;
+-  float *v;
++  model_uv *u;
++  model_uv *v;
+ 
+   // float *u2,*v2;						// For lightmaps only
+ 
+   ddgr_color color;
+   int16_t texnum;
++  int8_t nverts;
+ 
+   vector normal;
+ };
+@@ -167,15 +193,12 @@ struct bsp_info {
+   float rad;               // radius for each submodel
+ 
+   vector *verts; // vertices for the submodel (NEWSTYLE)
+-  vector *vertnorms;
+-  float *alpha;
++  model_normal *vertnorms;
++  float *alpha; // null: all 1
+   polyface *faces; // faces for the submodel (NEWSTYLE)
+-  vector *face_min;
+-  vector *face_max;
+-
+   int16_t *vertnum_memory;
+-  float *u_memory;
+-  float *v_memory;
++  model_uv *u_memory;
++  model_uv *v_memory;
+ 
+   int nverts;
+   int num_faces; // amount of faces (NEWSTYLE);
+@@ -218,6 +241,19 @@ struct bsp_info {
+   glowinfo *glow_info;
+ };
+ 
++// The box around one face
++inline void ModelFaceBox(const bsp_info *sm, const polyface *fp, vector *lo, vector *hi) {
++  *lo = *hi = sm->verts[fp->vertnums[0]];
++  for (int t = 1; t < fp->nverts; t++) {
++    const vector &p = sm->verts[fp->vertnums[t]];
++    for (int c = 0; c < 3; c++)
++      if (p[c] < (*lo)[c])
++        (*lo)[c] = p[c];
++      else if (p[c] > (*hi)[c])
++        (*hi)[c] = p[c];
++  }
++}
++
+ #define PMF_LIGHTMAP_RES 1
+ #define PMF_TIMED 2          // Uses new timed animation
+ #define PMF_ALPHA 4          // Has alpha per vertex qualities
+diff --git a/model/newstyle.cpp b/model/newstyle.cpp
+index 47c6cb7..a57a559 100644
+--- a/model/newstyle.cpp
++++ b/model/newstyle.cpp
+@@ -241,7 +241,7 @@ inline void RenderSubmodelFace(poly_model *pm, bsp_info *sm, int facenum) {
+     if (texp) {
+       p->p3_uvl.u = fp->u[t] + uchange;
+       p->p3_uvl.v = fp->v[t] + vchange;
+-      p->p3_uvl.a = sm->alpha[fp->vertnums[t]];
++      p->p3_uvl.a = sm->alpha ? sm->alpha[fp->vertnums[t]] : 1.0f;
+       p->p3_flags |= PF_UV + PF_RGBA + PF_L;
+ 
+       // Assign bump mapping coords
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index 37b7229..e2731e2 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -825,15 +825,6 @@ void FreePolymodelData(int i) {
+       if (Poly_models[i].submodel[t].faces) {
+         mem_free(Poly_models[i].submodel[t].faces);
+         Poly_models[i].submodel[t].faces = nullptr;
+-
+-        if (Poly_models[i].submodel[t].face_min) {
+-          mem_free(Poly_models[i].submodel[t].face_min);
+-          Poly_models[i].submodel[t].face_min = nullptr;
+-        }
+-        if (Poly_models[i].submodel[t].face_max) {
+-          mem_free(Poly_models[i].submodel[t].face_max);
+-          Poly_models[i].submodel[t].face_max = nullptr;
+-        }
+       }
+     }
+   }
+@@ -1425,11 +1416,10 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+ 
+       if (nverts) {
+         pm->submodel[n].verts = mem_rmalloc<vector>(nverts);
+-        pm->submodel[n].vertnorms = mem_rmalloc<vector>(nverts);
+-        pm->submodel[n].alpha = mem_rmalloc<float>(nverts);
++        pm->submodel[n].vertnorms = mem_rmalloc<model_normal>(nverts);
++        pm->submodel[n].alpha = nullptr;
+         ASSERT(pm->submodel[n].verts);
+         ASSERT(pm->submodel[n].vertnorms);
+-        ASSERT(pm->submodel[n].alpha);
+       } else {
+         // Let me take a moment right here to say how annoying it is that I can't
+         // set all these pointers to nullptr with one assignment on the same line due
+@@ -1460,19 +1450,26 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+         if (pm->submodel[n].verts[i].z() < pm->submodel[n].min.z())
+           pm->submodel[n].min.z() = pm->submodel[n].verts[i].z();
+       }
+-      for (i = 0; i < nverts; i++)
+-        ReadModelVector(&pm->submodel[n].vertnorms[i], infile);
++      for (i = 0; i < nverts; i++) {
++        vector norm;
++        ReadModelVector(&norm, infile);
++        pm->submodel[n].vertnorms[i] = norm;
++      }
+ 
+       // Read alpha per vertex
+       if (version_major >= 23) {
+         for (i = 0; i < nverts; i++) {
+-          pm->submodel[n].alpha[i] = cf_ReadFloat(infile);
+-          if (pm->submodel[n].alpha[i] < .99)
++          float alpha = cf_ReadFloat(infile);
++          if (alpha != 1.0f && !pm->submodel[n].alpha) {
++            pm->submodel[n].alpha = mem_rmalloc<float>(nverts);
++            for (t = 0; t < nverts; t++)
++              pm->submodel[n].alpha[t] = 1.0f;
++          }
++          if (pm->submodel[n].alpha)
++            pm->submodel[n].alpha[i] = alpha;
++          if (alpha < .99)
+             pm->flags |= PMF_ALPHA;
+         }
+-      } else {
+-        for (i = 0; i < nverts; i++)
+-          pm->submodel[n].alpha[i] = 1.0;
+       }
+ 
+       int nfaces = cf_ReadInt(infile);
+@@ -1480,13 +1477,9 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+ 
+       if (nfaces) {
+         pm->submodel[n].faces = mem_rmalloc<polyface>(nfaces);
+-        pm->submodel[n].face_min = mem_rmalloc<vector>(nfaces);
+-        pm->submodel[n].face_max = mem_rmalloc<vector>(nfaces);
+         ASSERT(pm->submodel[n].faces);
+       } else {
+         pm->submodel[n].faces = nullptr;
+-        pm->submodel[n].face_max = nullptr;
+-        pm->submodel[n].face_min = nullptr;
+       }
+ 
+       // Find out how much space we'll need
+@@ -1532,10 +1525,10 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+         sm->vertnum_memory = mem_rmalloc<int16_t>(current_count);
+         ASSERT(sm->vertnum_memory);
+ 
+-        sm->u_memory = mem_rmalloc<float>(current_count);
++        sm->u_memory = mem_rmalloc<model_uv>(current_count);
+         ASSERT(sm->u_memory);
+ 
+-        sm->v_memory = mem_rmalloc<float>(current_count);
++        sm->v_memory = mem_rmalloc<model_uv>(current_count);
+         ASSERT(sm->v_memory);
+       } else {
+         sm->vertnum_memory = nullptr;
+@@ -1577,35 +1570,13 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+ 
+         for (t = 0; t < pm->submodel[n].faces[i].nverts; t++) {
+           int val;
+-          vector *min_ptr = &pm->submodel[n].face_min[i];
+-          vector *max_ptr = &pm->submodel[n].face_max[i];
+-          vector *v_ptr;
+-
+           val = cf_ReadInt(infile);
+           pm->submodel[n].faces[i].vertnums[t] = val;
+-          pm->submodel[n].faces[i].u[t] = cf_ReadFloat(infile);
+-          pm->submodel[n].faces[i].v[t] = cf_ReadFloat(infile);
+-
+-          v_ptr = &pm->submodel[n].verts[pm->submodel[n].faces[i].vertnums[t]];
+-
+-          if (t == 0) {
+-            *min_ptr = *max_ptr = *v_ptr;
+-          } else {
+-            if (v_ptr->x() < min_ptr->x())
+-              min_ptr->x() = v_ptr->x();
+-            else if (v_ptr->x() > max_ptr->x())
+-              max_ptr->x() = v_ptr->x();
+-
+-            if (v_ptr->y() < min_ptr->y())
+-              min_ptr->y() = v_ptr->y();
+-            else if (v_ptr->y() > max_ptr->y())
+-              max_ptr->y() = v_ptr->y();
+-
+-            if (v_ptr->z() < min_ptr->z())
+-              min_ptr->z() = v_ptr->z();
+-            else if (v_ptr->z() > max_ptr->z())
+-              max_ptr->z() = v_ptr->z();
+-          }
++          float u = cf_ReadFloat(infile), v = cf_ReadFloat(infile);
++          if (fabsf(u) > 31.9f || fabsf(v) > 31.9f)
++            LOG_WARNING.printf("Model %s: texture coordinate %.1f, %.1f clamped", pm->name, u, v);
++          pm->submodel[n].faces[i].u[t] = u;
++          pm->submodel[n].faces[i].v[t] = v;
+         }
+ 
+         // Do lightmap res computation
+diff --git a/physics/newstyle_fi.cpp b/physics/newstyle_fi.cpp
+index dc80ecb..7338310 100644
+--- a/physics/newstyle_fi.cpp
++++ b/physics/newstyle_fi.cpp
+@@ -161,7 +161,9 @@ static void CollideSubmodelFacesUnsorted(poly_model *pm, bsp_info *sm) {
+   if (ns_movement_manual_AABB(&sm->min, &sm->max)) {
+ 
+     for (i = 0; i < sm->num_faces; i++) {
+-      if (ns_movement_manual_AABB(&sm->face_min[i], &sm->face_max[i])) {
++      vector face_min, face_max;
++      ModelFaceBox(sm, &sm->faces[i], &face_min, &face_max);
++      if (ns_movement_manual_AABB(&face_min, &face_max)) {
+         polyface *fp = &sm->faces[i];
+ 
+         if (fp->texnum >= 0 && (GameTextures[pm->textures[fp->texnum]].flags & (TF_FLY_THRU | TF_PASS_THRU)) == 0) {

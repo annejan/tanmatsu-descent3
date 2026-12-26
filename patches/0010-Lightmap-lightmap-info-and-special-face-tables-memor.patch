@@ -1,0 +1,416 @@
+From c54f66d796c15f6155c9760eadff93c33931c170 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:35:29 +0100
+Subject: [PATCH 10/36] Lightmap, lightmap info and special face tables: memory
+ for the entries in use; dynamic lightmaps in 256 kB
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/LoadLevel.cpp     | 13 +++++++------
+ Descent3/gamesequence.cpp  |  4 ++--
+ Descent3/lighting.cpp      |  6 +++---
+ Descent3/lightmap_info.cpp | 37 ++++++++++---------------------------
+ Descent3/lightmap_info.h   |  3 ++-
+ Descent3/special_face.cpp  | 16 ++++------------
+ Descent3/special_face.h    |  3 ++-
+ bitmap/lightmap.cpp        | 18 +++++-------------
+ lib/lightmap.h             |  3 ++-
+ lib/pagedtable.h           | 12 ++++++++++++
+ 10 files changed, 49 insertions(+), 66 deletions(-)
+
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index 6717dd2..f351196 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -1316,7 +1316,7 @@ char *LocalizeLevelName(const char *level);
+ 
+ // Lightmap remap array
+ int Num_lightmap_infos_read = 0;
+-uint16_t LightmapInfoRemap[MAX_LIGHTMAP_INFOS];
++std::vector<uint16_t> LightmapInfoRemap; // of the level that is being loaded
+ 
+ // Arrays for mapping saved data to the current data
+ int16_t texture_xlate[MAX_TEXTURES];
+@@ -2702,9 +2702,8 @@ void ReadNewLightmapChunk(CFILE *fp, int version) {
+     return;
+   }
+ 
+-  uint16_t *lightmap_remap = mem_rmalloc<uint16_t>(MAX_LIGHTMAPS);
+-
+   nummaps = cf_ReadInt(fp);
++  uint16_t *lightmap_remap = mem_rmalloc<uint16_t>(nummaps + 1);
+ 
+   LOG_DEBUG.printf("Reading %d unique lightmaps", nummaps);
+ 
+@@ -2731,6 +2730,7 @@ void ReadNewLightmapChunk(CFILE *fp, int version) {
+   nummaps = cf_ReadInt(fp);
+ 
+   Num_lightmap_infos_read = nummaps;
++  LightmapInfoRemap.assign(nummaps, 0);
+   ASSERT(nummaps < MAX_LIGHTMAP_INFOS);
+ 
+   for (i = 0; i < nummaps; i++) {
+@@ -2807,6 +2807,7 @@ void ReadLightmapChunk(CFILE *fp, int version) {
+ 
+   nummaps = cf_ReadInt(fp);
+   Num_lightmap_infos_read = nummaps;
++  LightmapInfoRemap.assign(nummaps, 0);
+   ASSERT(nummaps < MAX_LIGHTMAP_INFOS);
+ 
+   for (i = 0; i < nummaps; i++) {
+@@ -4950,7 +4951,7 @@ void WriteLightmapChunk(CFILE *fp) {
+ 
+   // Build a lightmap remap list
+   for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-    if (LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
++    if (LightmapInfo.has(i) && LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
+       if (!lightmap_spoken_for[LightmapInfo[i].lm_handle]) {
+         lightmap_spoken_for[LightmapInfo[i].lm_handle] = 1;
+         lightmap_remap[LightmapInfo[i].lm_handle] = lightmap_count;
+@@ -4971,7 +4972,7 @@ void WriteLightmapChunk(CFILE *fp) {
+ 
+   // Write out lightmap texture data
+   for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-    if (LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
++    if (LightmapInfo.has(i) && LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
+       if (!lightmap_spoken_for[LightmapInfo[i].lm_handle]) {
+         lightmap_spoken_for[LightmapInfo[i].lm_handle] = 1;
+         int w = lm_w(LightmapInfo[i].lm_handle);
+@@ -4994,7 +4995,7 @@ void WriteLightmapChunk(CFILE *fp) {
+   cf_WriteInt(fp, lightmap_info_count);
+ 
+   for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-    if (LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
++    if (LightmapInfo.has(i) && LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
+       cf_WriteShort(fp, lightmap_remap[LightmapInfo[i].lm_handle]);
+       int w = lmi_w(i);
+       int h = lmi_h(i);
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index b8d45b6..7c1ab10 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -2499,10 +2499,10 @@ void PageInAllData() {
+   LoadLevelProgress(LOAD_PROGRESS_PAGING_DATA, PAGED_IN_CALC);
+ 
+   if (PreferredRenderer == RENDERER_DIRECT3D) {
+-    if (LightmapInfo && !Dedicated_server) {
++    if (!Dedicated_server) {
+       if (!NoLightmaps) {
+         for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-          if (LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
++          if (LightmapInfo.has(i) && LightmapInfo[i].used && LightmapInfo[i].type != LMI_DYNAMIC) {
+             if (!Dedicated_server && GameLightmaps[LightmapInfo[i].lm_handle].cache_slot == -1) {
+               rend_PreUploadTextureToCard(LightmapInfo[i].lm_handle, MAP_TYPE_LIGHTMAP);
+             }
+diff --git a/Descent3/lighting.cpp b/Descent3/lighting.cpp
+index e49519e..28f9e45 100644
+--- a/Descent3/lighting.cpp
++++ b/Descent3/lighting.cpp
+@@ -53,7 +53,7 @@
+ // How much memory set aside for dynamic lightmaps
+ // Currently 3 megs
+ 
+-int DYNAMIC_LIGHTMAP_MEMORY = 1000000;
++int DYNAMIC_LIGHTMAP_MEMORY = 256000; // was 1000000
+ #define MAX_DYNAMIC_LIGHTMAPS 2000
+ 
+ struct volume_object {
+@@ -135,7 +135,7 @@ void InitDynamicLighting() {
+   // Init our dynamic memory
+   if (Mem_low_memory_mode) {
+     // Just use 1 meg if in low mem mode
+-    DYNAMIC_LIGHTMAP_MEMORY = 500000;
++    DYNAMIC_LIGHTMAP_MEMORY = 256000;
+   }
+ 
+   Dynamic_lightmap_memory = (uint16_t *)mem_malloc(DYNAMIC_LIGHTMAP_MEMORY);
+@@ -215,7 +215,7 @@ int GetFreeDynamicLightmap(int w, int h) {
+ 
+ // Makes all the edges of dynamic lighting blend into the body of the lightmap
+ void BlendLightingEdges(lightmap_info *lmi_ptr) {
+-  int lmi_handle = lmi_ptr - LightmapInfo;
++  int lmi_handle = LightmapInfo.index_of(lmi_ptr);
+   int h = lmi_h(lmi_handle);
+   int w = lmi_w(lmi_handle);
+   int lm_handle = lmi_ptr->lm_handle;
+diff --git a/Descent3/lightmap_info.cpp b/Descent3/lightmap_info.cpp
+index 71d1219..b9f8c7c 100644
+--- a/Descent3/lightmap_info.cpp
++++ b/Descent3/lightmap_info.cpp
+@@ -30,39 +30,22 @@
+ #include "dedicated_server.h"
+ 
+ int Num_of_lightmap_info = 0;
+-lightmap_info *LightmapInfo = nullptr;
++PagedTable<lightmap_info, MAX_LIGHTMAP_INFOS> LightmapInfo;
+ 
+-static uint16_t *Free_lmi_list = nullptr;
++static FreeList<MAX_LIGHTMAP_INFOS> Free_lmi_list;
++static bool Lightmap_infos_closed;
+ 
+ void CloseLightmapInfos() {
+-  if (LightmapInfo)
+-    mem_free(LightmapInfo);
+-
+-  if (Free_lmi_list)
+-    mem_free(Free_lmi_list);
+-
+-  LightmapInfo = nullptr;
+-  Free_lmi_list = nullptr;
++  Lightmap_infos_closed = true;
++  LightmapInfo.clear();
+ }
+ 
+ // Sets all the lightmaps to unused
+ void InitLightmapInfo(int nummaps) {
+-  int i;
+ 
+   if (Dedicated_server)
+     return;
+ 
+-  if (nummaps == 0) {
+-    LightmapInfo = mem_rmalloc<lightmap_info>(MAX_LIGHTMAP_INFOS);
+-    ASSERT(LightmapInfo);
+-    Free_lmi_list = mem_rmalloc<uint16_t>(MAX_LIGHTMAP_INFOS);
+-    ASSERT(Free_lmi_list);
+-
+-    for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-      LightmapInfo[i].used = 0;
+-      Free_lmi_list[i] = i;
+-    }
+-  }
+   /* //DAJ this did not work! the lm_FreeLightmap() is refcount-- not a free()
+                   else {
+                   LightmapInfo=(lightmap_info *)mem_malloc (nummaps*sizeof(lightmap_info));
+@@ -93,7 +76,7 @@ int AllocLightmapInfo(int w, int h, int type, bool alloc_lightmap) {
+   if (Num_of_lightmap_info > MAX_LIGHTMAP_INFOS)
+     Int3(); // Get Jason, ran out of lightmaps!
+ 
+-  n = Free_lmi_list[Num_of_lightmap_info++];
++  n = Free_lmi_list.get(Num_of_lightmap_info++);
+   ASSERT(LightmapInfo[n].used == 0);
+ 
+   ASSERT(n >= 0 && n < MAX_LIGHTMAP_INFOS);
+@@ -151,7 +134,7 @@ void FreeLightmapInfo(int handle) {
+ 
+   // when we free up our rooms, which frees up lightmaps, the lightmap array
+   // may already be freed
+-  if (!LightmapInfo)
++  if (Lightmap_infos_closed || !LightmapInfo.has(handle))
+     return;
+ 
+   if (LightmapInfo[handle].used < 1)
+@@ -164,7 +147,7 @@ void FreeLightmapInfo(int handle) {
+       rend_FreePreUploadedTexture(LightmapInfo[handle].lm_handle, MAP_TYPE_LIGHTMAP);
+     lm_FreeLightmap(LightmapInfo[handle].lm_handle);
+ 
+-    Free_lmi_list[--Num_of_lightmap_info] = handle;
++    Free_lmi_list.set(--Num_of_lightmap_info, handle);
+   }
+ }
+ 
+@@ -194,7 +177,7 @@ void ShadeLightmapInfoEdges(int type) {
+   int i;
+ 
+   for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-    if (LightmapInfo[i].used && LightmapInfo[i].type == type) {
++    if (LightmapInfo.has(i) && LightmapInfo[i].used && LightmapInfo[i].type == type) {
+       uint16_t *src_data;
+       uint16_t *dest_data = lm_data(LightmapInfo[i].lm_handle);
+       int w = lmi_w(i);
+@@ -326,7 +309,7 @@ void BlurLightmapInfos(int type) {
+   int i;
+ 
+   for (i = 0; i < MAX_LIGHTMAP_INFOS; i++) {
+-    if (LightmapInfo[i].used && LightmapInfo[i].type == type) {
++    if (LightmapInfo.has(i) && LightmapInfo[i].used && LightmapInfo[i].type == type) {
+       uint16_t *src_data;
+       uint16_t *dest_data = lm_data(LightmapInfo[i].lm_handle);
+       int w = lmi_w(i);
+diff --git a/Descent3/lightmap_info.h b/Descent3/lightmap_info.h
+index b6b295c..901caba 100644
+--- a/Descent3/lightmap_info.h
++++ b/Descent3/lightmap_info.h
+@@ -39,6 +39,7 @@
+ #define LIGHTMAP_INFO_H
+ // Lightmap info header
+ 
++#include "pagedtable.h"
+ #include <cstdint>
+ #include "vecmat.h"
+ 
+@@ -66,11 +67,11 @@ struct lightmap_info {
+   uint8_t type; // see LMI_types above
+ };
+ 
+-extern lightmap_info *LightmapInfo;
+ extern int Num_of_lightmap_info;
+ extern int Num_lightmap_infos_read;
+ 
+ #define MAX_LIGHTMAP_INFOS (65534)
++extern PagedTable<lightmap_info, MAX_LIGHTMAP_INFOS> LightmapInfo;
+ 
+ // Sets all the lightmaps to unused
+ void InitLightmapInfo(int nummaps = 0);
+diff --git a/Descent3/special_face.cpp b/Descent3/special_face.cpp
+index 4f2ade5..45d4a15 100644
+--- a/Descent3/special_face.cpp
++++ b/Descent3/special_face.cpp
+@@ -24,20 +24,12 @@
+ #include "special_face.h"
+ 
+ int Num_of_special_faces = 0;
+-special_face SpecialFaces[MAX_SPECIAL_FACES];
++PagedTable<special_face, MAX_SPECIAL_FACES> SpecialFaces;
+ 
+-static uint16_t Free_special_face_list[MAX_SPECIAL_FACES];
++static FreeList<MAX_SPECIAL_FACES> Free_special_face_list;
+ 
+ // Sets all the special faces to unused
+ void InitSpecialFaces() {
+-  int i;
+-
+-  for (i = 0; i < MAX_SPECIAL_FACES; i++) {
+-    SpecialFaces[i].used = 0;
+-    SpecialFaces[i].vertnorms = nullptr;
+-    SpecialFaces[i].spec_instance = nullptr;
+-    Free_special_face_list[i] = i;
+-  }
+ }
+ // Returns an index into the special faces array
+ int AllocSpecialFace(int type, int num, bool vertnorms, int num_vertnorms) {
+@@ -48,7 +40,7 @@ int AllocSpecialFace(int type, int num, bool vertnorms, int num_vertnorms) {
+     return BAD_SPECIAL_FACE_INDEX;
+   }
+ 
+-  n = Free_special_face_list[Num_of_special_faces++];
++  n = Free_special_face_list.get(Num_of_special_faces++);
+   ASSERT(SpecialFaces[n].used == 0);
+ 
+   ASSERT(n >= 0 && n < MAX_SPECIAL_FACES);
+@@ -82,7 +74,7 @@ void FreeSpecialFace(int handle) {
+   SpecialFaces[handle].used--;
+ 
+   if (SpecialFaces[handle].used == 0) {
+-    Free_special_face_list[--Num_of_special_faces] = handle;
++    Free_special_face_list.set(--Num_of_special_faces, handle);
+     if (SpecialFaces[handle].spec_instance) {
+       mem_free(SpecialFaces[handle].spec_instance);
+       SpecialFaces[handle].spec_instance = nullptr;
+diff --git a/Descent3/special_face.h b/Descent3/special_face.h
+index a2332ff..b63adf8 100644
+--- a/Descent3/special_face.h
++++ b/Descent3/special_face.h
+@@ -19,6 +19,7 @@
+ #ifndef SPECIAL_FACE_H
+ #define SPECIAL_FACE_H
+ 
++#include "pagedtable.h"
+ #include <cstdint>
+ 
+ #include "vecmat.h"
+@@ -49,7 +50,7 @@ struct special_face {
+ 
+ };
+ 
+-extern special_face SpecialFaces[];
++extern PagedTable<special_face, MAX_SPECIAL_FACES> SpecialFaces;
+ extern int Num_of_special_faces;
+ 
+ // Sets all the special faces to unused
+diff --git a/bitmap/lightmap.cpp b/bitmap/lightmap.cpp
+index 7eae342..d359fe0 100644
+--- a/bitmap/lightmap.cpp
++++ b/bitmap/lightmap.cpp
+@@ -26,26 +26,18 @@
+ #include "pserror.h"
+ 
+ static int Num_of_lightmaps = 0;
+-static uint16_t Free_lightmap_list[MAX_LIGHTMAPS];
+-bms_lightmap GameLightmaps[MAX_LIGHTMAPS];
++static FreeList<MAX_LIGHTMAPS> Free_lightmap_list;
++PagedTable<bms_lightmap, MAX_LIGHTMAPS> GameLightmaps;
+ static int Lightmap_mem_used = 0;
+ // Sets all the lightmaps to unused
+ void lm_InitLightmaps() {
+-  int i;
+-  for (i = 0; i < MAX_LIGHTMAPS; i++) {
+-    GameLightmaps[i].flags = 0;
+-    GameLightmaps[i].used = 0;
+-    GameLightmaps[i].data = nullptr;
+-    GameLightmaps[i].cache_slot = -1;
+-    Free_lightmap_list[i] = i;
+-  }
+   atexit(lm_ShutdownLightmaps);
+ }
+ void lm_ShutdownLightmaps(void) {
+   int i;
+   LOG_DEBUG << "Freeing all lightmap memory.";
+   for (i = 0; i < MAX_LIGHTMAPS; i++) {
+-    while (GameLightmaps[i].used > 0)
++    while (GameLightmaps.has(i) && GameLightmaps[i].used > 0)
+       lm_FreeLightmap(i);
+   }
+ }
+@@ -56,7 +48,7 @@ int lm_AllocLightmap(int w, int h) {
+   if (Num_of_lightmaps == MAX_LIGHTMAPS)
+     Int3(); // Ran out of lightmaps!
+ 
+-  n = Free_lightmap_list[Num_of_lightmaps++];
++  n = Free_lightmap_list.get(Num_of_lightmaps++);
+   ASSERT(GameLightmaps[n].used == 0);
+   // If no go on the malloc, bail out with -1
+ 
+@@ -104,7 +96,7 @@ void lm_FreeLightmap(int handle) {
+     GameLightmaps[handle].data = nullptr;
+     GameLightmaps[handle].cache_slot = -1;
+ 
+-    Free_lightmap_list[--Num_of_lightmaps] = handle;
++    Free_lightmap_list.set(--Num_of_lightmaps, handle);
+   }
+ }
+ // returns a lightmaps width  else -1 if something is wrong
+diff --git a/lib/lightmap.h b/lib/lightmap.h
+index b0bcc14..9a1a5b2 100644
+--- a/lib/lightmap.h
++++ b/lib/lightmap.h
+@@ -19,6 +19,7 @@
+ #ifndef LIGHTMAP_H
+ #define LIGHTMAP_H
+ 
++#include "pagedtable.h"
+ #include "pstypes.h"
+ 
+ #define MAX_LIGHTMAPS (65534)
+@@ -41,7 +42,7 @@ struct bms_lightmap {
+   uint8_t cx1, cy1, cx2, cy2; // Change x and y coords
+ };
+ 
+-extern bms_lightmap GameLightmaps[MAX_LIGHTMAPS];
++extern PagedTable<bms_lightmap, MAX_LIGHTMAPS> GameLightmaps;
+ 
+ // Sets all the lightmaps to unused
+ void lm_InitLightmaps();
+diff --git a/lib/pagedtable.h b/lib/pagedtable.h
+index 35603e5..37e64bc 100644
+--- a/lib/pagedtable.h
++++ b/lib/pagedtable.h
+@@ -35,6 +35,18 @@ public:
+   }
+ };
+ 
++// A stack of free handles that starts as 0, 1, 2 ... without a table of all numbers.
++template <int N, int PAGE = 256> class FreeList {
++  PagedTable<uint16_t, N, PAGE> m_list; // holds handle ^ index, so that zero is the start value
++
++public:
++  int get(int i) { return m_list.has(i) ? m_list[i] ^ i : i; }
++  void set(int i, int handle) {
++    if (handle != i || m_list.has(i))
++      m_list[i] = handle ^ i;
++  }
++};
++
+ // As PagedTable, for data that lives for one frame: reset() gives all pages back to a pool, so the memory is that of the
+ // frame that used most.
+ template <class T, int N, int PAGE = 16> class FrameTable {

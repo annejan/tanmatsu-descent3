@@ -1,0 +1,57 @@
+From 8e7b270dfa80080bf826fc647c54d1f548e6a0ac Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:31:35 +0100
+Subject: [PATCH 33/36] Models: a face with texture coordinates beyond 32 moves
+ by whole textures
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ model/polymodel.cpp | 35 ++++++++++++++++++++++++++---------
+ 1 file changed, 26 insertions(+), 9 deletions(-)
+
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index 62a06b1..4004424 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -1574,15 +1574,32 @@ int ReadNewModelFile(int polynum, CFILE *infile) {
+           pm->submodel[n].faces[i].color = GR_RGB(r, g, b);
+         }
+ 
+-        for (t = 0; t < pm->submodel[n].faces[i].nverts; t++) {
+-          int val;
+-          val = cf_ReadInt(infile);
+-          pm->submodel[n].faces[i].vertnums[t] = val;
+-          float u = cf_ReadFloat(infile), v = cf_ReadFloat(infile);
+-          if (fabsf(u) > 31.9f || fabsf(v) > 31.9f)
+-            LOG_WARNING.printf("Model %s: texture coordinate %.1f, %.1f clamped", pm->name, u, v);
+-          pm->submodel[n].faces[i].u[t] = u;
+-          pm->submodel[n].faces[i].v[t] = v;
++        ASSERT(num_verts <= MAX_VERTS_PER_FACE);
++        float us[MAX_VERTS_PER_FACE], vs[MAX_VERTS_PER_FACE];
++        for (t = 0; t < num_verts; t++) {
++          pm->submodel[n].faces[i].vertnums[t] = cf_ReadInt(infile);
++          us[t] = cf_ReadFloat(infile);
++          vs[t] = cf_ReadFloat(infile);
++        }
++        // 16 bits hold +-32 textures.  Textures repeat: a face beyond that moves by a whole number of them.
++        for (float *c : {us, vs}) {
++          float lo = c[0], hi = c[0];
++          for (t = 1; t < num_verts; t++) {
++            lo = std::min(lo, c[t]);
++            hi = std::max(hi, c[t]);
++          }
++          if (lo < -31.9f || hi > 31.9f) {
++            float shift = floorf((lo + hi) * 0.5f);
++            if (hi - lo > 63) // garbage in the file: Mantaray and Stinger have such corners
++              LOG_WARNING.printf("Model %s: texture coordinates from %.1f to %.1f clamped", pm->name, lo, hi);
++            else
++              for (t = 0; t < num_verts; t++)
++                c[t] -= shift;
++          }
++        }
++        for (t = 0; t < num_verts; t++) {
++          pm->submodel[n].faces[i].u[t] = us[t];
++          pm->submodel[n].faces[i].v[t] = vs[t];
+         }
+ 
+         // Do lightmap res computation

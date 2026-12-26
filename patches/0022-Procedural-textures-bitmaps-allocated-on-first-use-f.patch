@@ -1,0 +1,113 @@
+From 09d55a34c156adafe354d6404df69518abb9fe37 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:11:24 +0100
+Subject: [PATCH 22/36] Procedural textures: bitmaps allocated on first use,
+ freed with the level
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp |  1 +
+ Descent3/gametexture.cpp  | 34 +++++++++++++++++++++++++++++-----
+ Descent3/gametexture.h    |  3 +++
+ 3 files changed, 33 insertions(+), 5 deletions(-)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 0c1327e..2128f00 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1779,6 +1779,7 @@ void FlushDataCache() {
+   // This must be done before we free polymodels
+   FreeAllObjects();
+   PackObjectInfo();
++  FreeProceduralBitmaps();
+ 
+ #ifdef EDITOR
+   if (Network_up)
+diff --git a/Descent3/gametexture.cpp b/Descent3/gametexture.cpp
+index f3d92b9..569ac5a 100644
+--- a/Descent3/gametexture.cpp
++++ b/Descent3/gametexture.cpp
+@@ -402,8 +402,8 @@ int FindTextureBitmapName(const char *name) {
+   return -1;
+ }
+ 
+-// Allocates memory for a procedural that is attached to a texture
+-int AllocateProceduralForTexture(int handle) {
++// Allocates the bitmap that a procedural is drawn into, on its first use in a level
++static void AllocateProceduralBitmap(int handle) {
+   int w, h;
+ 
+   if (GameTextures[handle].flags & TF_TEXTURE_64) {
+@@ -413,7 +413,26 @@ int AllocateProceduralForTexture(int handle) {
+   } else {
+     w = h = 128;
+   }
++  GameTextures[handle].procedural->procedural_bitmap = bm_AllocBitmap(w, h, 0);
++  ASSERT(GameTextures[handle].procedural->procedural_bitmap >= 0);
++}
+ 
++void FreeProceduralBitmaps() {
++  for (int i = 0; i < MAX_TEXTURES; i++) {
++    proc_struct *proc = GameTextures[i].procedural;
++    if (!GameTextures[i].used || !proc || proc->procedural_bitmap < 0)
++      continue;
++    bm_FreeBitmap(proc->procedural_bitmap);
++    proc->procedural_bitmap = -1;
++    mem_free(proc->proc1);
++    mem_free(proc->proc2);
++    proc->proc1 = proc->proc2 = nullptr;
++    proc->memory_type = PROC_MEMORY_TYPE_NONE;
++  }
++}
++
++// Allocates memory for a procedural that is attached to a texture
++int AllocateProceduralForTexture(int handle) {
+   GameTextures[handle].procedural = mem_rmalloc<proc_struct>();
+   ASSERT(GameTextures[handle].procedural);
+ 
+@@ -424,8 +443,7 @@ int AllocateProceduralForTexture(int handle) {
+   GameTextures[handle].procedural->osc_time = 0;
+   GameTextures[handle].procedural->osc_value = 8;
+ 
+-  GameTextures[handle].procedural->procedural_bitmap = bm_AllocBitmap(w, h, 0);
+-  ASSERT(GameTextures[handle].procedural->procedural_bitmap >= 0);
++  GameTextures[handle].procedural->procedural_bitmap = -1;
+ 
+   GameTextures[handle].procedural->memory_type = PROC_MEMORY_TYPE_NONE;
+ 
+@@ -523,6 +541,11 @@ int GetTextureBitmap(int handle, int framenum, bool force) {
+         do_eval = 0;
+     }
+ 
++    if (GameTextures[handle].procedural->procedural_bitmap < 0) {
++      AllocateProceduralBitmap(handle);
++      do_eval = 1;
++    }
++
+     if (do_eval) {
+       EvaluateProcedural(handle);
+       GameTextures[handle].procedural->last_procedural_frame = FrameCount;
+@@ -808,7 +831,8 @@ void FreeProceduralForTexture(int n) {
+     FreeStaticProceduralsForTexture(n);
+     mem_free(GameTextures[n].procedural->proc1);
+     mem_free(GameTextures[n].procedural->proc2);
+-    bm_FreeBitmap(GameTextures[n].procedural->procedural_bitmap);
++    if (GameTextures[n].procedural->procedural_bitmap >= 0)
++      bm_FreeBitmap(GameTextures[n].procedural->procedural_bitmap);
+     mem_free(GameTextures[n].procedural->palette);
+     mem_free(GameTextures[n].procedural);
+ 
+diff --git a/Descent3/gametexture.h b/Descent3/gametexture.h
+index 773e1e2..30d1f8b 100644
+--- a/Descent3/gametexture.h
++++ b/Descent3/gametexture.h
+@@ -363,6 +363,9 @@ void FreeProceduralForTexture(int n);
+ // Allocates memory for a procedural that is attached to a texture
+ int AllocateProceduralForTexture(int handle);
+ 
++// Frees the bitmaps and work memory of all procedurals at the end of a level; the next use allocates them again
++void FreeProceduralBitmaps();
++
+ #endif
+ 
+ #endif

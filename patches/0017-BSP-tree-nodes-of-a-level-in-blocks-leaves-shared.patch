@@ -1,0 +1,91 @@
+From 9922086470c7a47df5e1681a07aec2bdac62f4f0 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:48:09 +0100
+Subject: [PATCH 17/36] BSP tree: nodes of a level in blocks, leaves shared
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/bsp.cpp | 46 ++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 40 insertions(+), 6 deletions(-)
+
+diff --git a/Descent3/bsp.cpp b/Descent3/bsp.cpp
+index d4df347..e94ce39 100644
+--- a/Descent3/bsp.cpp
++++ b/Descent3/bsp.cpp
+@@ -44,6 +44,7 @@
+  * Added SourceSafe headers
+  *
+  */
++#include <cstddef>
+ #include <cstdlib>
+ 
+ #include "bsp.h"
+@@ -212,21 +213,50 @@ void SaveBSPNode(CFILE *outfile, bspnode *node) {
+   }
+ }
+ 
++// Nodes that come from a level file live in blocks of 256 and stop before polylist, which only the builder uses.  All
++// leaves of one type share one node.
++#define BSP_LOADED_NODE_SIZE offsetof(bspnode, polylist)
++#define BSP_NODES_PER_BLOCK 256
++static uint8_t **BSP_node_blocks;
++static int BSP_num_loaded_nodes = 0;
++
++static bspnode *NewLoadedBSPNode() {
++  int block = BSP_num_loaded_nodes / BSP_NODES_PER_BLOCK, index = BSP_num_loaded_nodes % BSP_NODES_PER_BLOCK;
++  if (index == 0) {
++    BSP_node_blocks = (uint8_t **)mem_realloc(BSP_node_blocks, (block + 1) * sizeof(uint8_t *));
++    BSP_node_blocks[block] = (uint8_t *)mem_malloc(BSP_NODES_PER_BLOCK * BSP_LOADED_NODE_SIZE);
++    memset(BSP_node_blocks[block], 0, BSP_NODES_PER_BLOCK * BSP_LOADED_NODE_SIZE);
++  }
++  BSP_num_loaded_nodes++;
++  return (bspnode *)(BSP_node_blocks[block] + index * BSP_LOADED_NODE_SIZE);
++}
++
++static void FreeLoadedBSPNodes() {
++  for (int i = 0; i * BSP_NODES_PER_BLOCK < BSP_num_loaded_nodes; i++)
++    mem_free(BSP_node_blocks[i]);
++  mem_free(BSP_node_blocks);
++  BSP_node_blocks = nullptr;
++  BSP_num_loaded_nodes = 0;
++}
++
+ // Loads a bsp node from an open file and recurses with its children
+ void LoadBSPNode(CFILE *infile, bspnode **node) {
+   // Get the node type
+   uint8_t type = cf_ReadByte(infile);
+ 
++  if (type == BSP_EMPTY_LEAF || type == BSP_SOLID_LEAF) {
++    static bspnode leaves[2];
++    *node = &leaves[type == BSP_SOLID_LEAF];
++    (*node)->type = type;
++    return;
++  }
++
+   // Allocate the node and set its type
+-  *node = NewBSPNode();
+-  ASSERT(*node);
++  *node = NewLoadedBSPNode();
+   bspnode *localnode = *node;
+ 
+   localnode->type = type;
+ 
+-  if (type == BSP_EMPTY_LEAF || type == BSP_SOLID_LEAF)
+-    return;
+-
+   // Load the nodes plane
+   localnode->plane.a = cf_ReadFloat(infile);
+   localnode->plane.b = cf_ReadFloat(infile);
+@@ -761,7 +791,11 @@ void DestroyBSPTree(bsptree *tree) {
+     return;
+ 
+   LOG_INFO << "Destroying bsptree!";
+-  DestroyBSPNode(tree->root);
++  if (BSP_num_loaded_nodes)
++    FreeLoadedBSPNodes();
++  else if (tree->root)
++    DestroyBSPNode(tree->root);
++  tree->root = nullptr;
+   BSP_initted = 0;
+ }
+ 

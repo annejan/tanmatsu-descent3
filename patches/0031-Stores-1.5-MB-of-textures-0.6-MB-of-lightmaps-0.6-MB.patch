@@ -1,0 +1,52 @@
+From e7b2a445a8f4a4a4df4fbf888c986c7a45820e41 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:27:02 +0100
+Subject: [PATCH 31/36] Stores: 1.5 MB of textures, 0.6 MB of lightmaps, 0.6 MB
+ of samples
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ bitmap/bitmain.cpp  | 2 +-
+ bitmap/lightmap.cpp | 2 +-
+ sndlib/sdlsound.cpp | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/bitmap/bitmain.cpp b/bitmap/bitmain.cpp
+index bf227a2..bfeb097 100644
+--- a/bitmap/bitmain.cpp
++++ b/bitmap/bitmain.cpp
+@@ -603,7 +603,7 @@ void bm_FreeBitmap(int handle) {
+ // The bitmap store.  Pixels that came from a file are read on first use and dropped again, least recent use first, when
+ // all of them together pass the limit.  A bitmap that was used since the last bm_StoreFrame() stays, so a pointer from
+ // bm_data() is good until then.
+-int Bitmap_store_limit = 3000000;
++int Bitmap_store_limit = 1500000;
+ int Bitmap_store_bytes = 0;
+ bool Bitmap_store_half = true;
+ int Bitmap_store_pageins = 0, Bitmap_store_pagein_bytes = 0;
+diff --git a/bitmap/lightmap.cpp b/bitmap/lightmap.cpp
+index cd787f5..b4f66ac 100644
+--- a/bitmap/lightmap.cpp
++++ b/bitmap/lightmap.cpp
+@@ -83,7 +83,7 @@ int lm_AllocLightmap(int w, int h) {
+ 
+   return n;
+ }
+-int Lightmap_store_limit = 1000000;
++int Lightmap_store_limit = 600000;
+ int Lightmap_store_bytes = 0, Lightmap_store_pageins = 0;
+ bool (*Lightmap_store_reader)(uint32_t offset, uint16_t *data, int total) = nullptr;
+ static uint16_t Lightmap_epoch = 1;
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index 1dacd8a..5d6b0fc 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -611,7 +611,7 @@ void lnxsound::ResumeSound(int sound_uid) {
+ 
+ // The sound store: samples are read when a sound is first played and dropped again, least recent use first, when all of
+ // them together pass the limit.  A sound that plays now stays.
+-int Sound_store_limit = 1000000; // bytes, -1: no limit
++int Sound_store_limit = 600000; // bytes, -1: no limit
+ static uint32_t Sound_last_use[MAX_SOUND_FILES], Sound_use_count;
+ 
+ static int SoundStoreSize(const sound_file_info &f) {

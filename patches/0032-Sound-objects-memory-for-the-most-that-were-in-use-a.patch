@@ -1,0 +1,194 @@
+From de34b1a90bd14e5437870bbf6a730fca6137d917 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:30:50 +0100
+Subject: [PATCH 32/36] Sound objects: memory for the most that were in use at
+ once, up to the 3000 of the original
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ sndlib/hlsoundlib.cpp | 42 +++++++++++++++++++++---------------------
+ sndlib/hlsoundlib.h   | 16 +++++++++++-----
+ 2 files changed, 32 insertions(+), 26 deletions(-)
+
+diff --git a/sndlib/hlsoundlib.cpp b/sndlib/hlsoundlib.cpp
+index b94e036..e3ebd50 100644
+--- a/sndlib/hlsoundlib.cpp
++++ b/sndlib/hlsoundlib.cpp
+@@ -550,6 +550,15 @@ int hlsSystem::InitSoundLib(oeApplication *sos, char mixer_type, char quality, b
+   // All done
+   return status;
+ }
++int hlsSystem::FreeSoundObject() {
++  int i, end = SoundObjectsEnd();
++  for (i = 0; i < end; i++)
++    if (m_sound_objects[i].m_obj_type_flags == SIF_UNUSED)
++      return i;
++  if (i < MAX_SOUND_OBJECTS)
++    m_sound_objects[i].m_hlsound_uid = -1;
++  return i;
++}
+ // Kills the sound library
+ void hlsSystem::KillSoundLib(bool f_kill_sound_list) {
+   int i;
+@@ -557,7 +566,7 @@ void hlsSystem::KillSoundLib(bool f_kill_sound_list) {
+     LOG_DEBUG.printf("m_sounds_played %d", m_sounds_played);
+     // clean up stream system
+     AudioStream::Shutdown();
+-    for (i = 0; i < MAX_SOUND_OBJECTS; i++) {
++    for (i = 0; i < SoundObjectsEnd(); i++) {
+       m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
+       m_sound_objects[i].m_hlsound_uid = -1;
+     }
+@@ -614,7 +623,7 @@ void hlsSystem::StopAllSounds() {
+   int i;
+   if (!m_f_hls_system_init)
+     return;
+-  for (i = 0; i < MAX_SOUND_OBJECTS; i++) {
++  for (i = 0; i < SoundObjectsEnd(); i++) {
+     m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
+     m_sound_objects[i].m_hlsound_uid = -1;
+   }
+@@ -649,7 +658,7 @@ void hlsSystem::BeginSoundFrame(bool f_in_game) {
+   // placed here to leave early and ensure any further processing involves game only.
+   if (!f_in_game) {
+     sound_room_list = nullptr;
+-    for (i = 0, counter = 0; i < MAX_SOUND_OBJECTS; i++) {
++    for (i = 0, counter = 0; i < SoundObjectsEnd(); i++) {
+       if (m_sound_objects[i].m_obj_type_flags && m_sound_objects[i].m_sound_uid != -1) {
+         counter++;
+         ASSERT(m_sound_objects[i].m_sound_uid > -1);
+@@ -694,7 +703,7 @@ void hlsSystem::BeginSoundFrame(bool f_in_game) {
+   // if sound object is outside listener's cone of audibility, emulate the sound.
+   //	if sound is audible, then determine its playback properties.
+   //
+-  for (i = 0, counter = 0; i < MAX_SOUND_OBJECTS; i++) {
++  for (i = 0, counter = 0; i < SoundObjectsEnd(); i++) {
+     if (m_sound_objects[i].m_obj_type_flags) {
+       counter++;
+       //			oldvolume = m_sound_objects[i].volume;
+@@ -1075,7 +1084,7 @@ int hlsSystem::Play3dSound(int sound_index, pos_state *cur_pos, object *cur_obj,
+   }
+   // Handles play once sounds
+   if (Sounds[sound_index].flags & SPF_PLAYS_ONCE) {
+-    for (sound_obj_index = 0; sound_obj_index < MAX_SOUND_OBJECTS; sound_obj_index++) {
++    for (sound_obj_index = 0; sound_obj_index < SoundObjectsEnd(); sound_obj_index++) {
+       if ((m_sound_objects[sound_obj_index].m_sound_index == sound_index) &&
+           ((sound_uid = m_sound_objects[sound_obj_index].m_sound_uid) != -1)) {
+         StopSound(sound_obj_index);
+@@ -1084,7 +1093,7 @@ int hlsSystem::Play3dSound(int sound_index, pos_state *cur_pos, object *cur_obj,
+   }
+   // Handles play once per object
+   if ((Sounds[sound_index].flags & SPF_ONCE_PER_OBJ) && cur_obj) {
+-    for (sound_obj_index = 0; sound_obj_index < MAX_SOUND_OBJECTS; sound_obj_index++) {
++    for (sound_obj_index = 0; sound_obj_index < SoundObjectsEnd(); sound_obj_index++) {
+       if ((m_sound_objects[sound_obj_index].m_sound_index == sound_index) &&
+           ((sound_uid = m_sound_objects[sound_obj_index].m_sound_uid) != -1)) {
+         if (m_sound_objects[sound_obj_index].m_obj_type_flags & SIF_OBJ_UPDATE) {
+@@ -1096,10 +1105,7 @@ int hlsSystem::Play3dSound(int sound_index, pos_state *cur_pos, object *cur_obj,
+     }
+   }
+   // find free sound slot.
+-  for (i = 0; i < MAX_SOUND_OBJECTS; i++) {
+-    if (m_sound_objects[i].m_obj_type_flags == SIF_UNUSED)
+-      break; //
+-  }
++  i = FreeSoundObject();
+   // no free slots? hmmm....
+   if (i >= MAX_SOUND_OBJECTS) {
+     LOG_WARNING.printf("HLSOUNDLIB HOLY COW: Over %d sounds trying to play(beyond max) - %s", MAX_SOUND_OBJECTS,
+@@ -1183,17 +1189,14 @@ int hlsSystem::Play2dSound(int sound_index, int priority, float volume, float pa
+   }
+   // Handles play once sounds
+   if (Sounds[sound_index].flags & SPF_PLAYS_ONCE) {
+-    for (sound_obj_index = 0; sound_obj_index < MAX_SOUND_OBJECTS; sound_obj_index++) {
++    for (sound_obj_index = 0; sound_obj_index < SoundObjectsEnd(); sound_obj_index++) {
+       if ((m_sound_objects[sound_obj_index].m_sound_index == sound_index) &&
+           ((sound_uid = m_sound_objects[sound_obj_index].m_sound_uid) != -1)) {
+         StopSound(sound_obj_index);
+       }
+     }
+   }
+-  for (i = 0; i < MAX_SOUND_OBJECTS; i++) {
+-    if (m_sound_objects[i].m_obj_type_flags == SIF_UNUSED)
+-      break;
+-  }
++  i = FreeSoundObject();
+   //	mprintf(0, "HL %d\n", i);
+   //	ASSERT(i < MAX_SOUND_OBJECTS);
+   if (i >= MAX_SOUND_OBJECTS) {
+@@ -1247,10 +1250,7 @@ int hlsSystem::PlayStream(int unique_handle, void *data, int size, int stream_fo
+     return -1;
+   if (data == nullptr || size <= 0)
+     return -1;
+-  for (i = 0; i < MAX_SOUND_OBJECTS; i++) {
+-    if (m_sound_objects[i].m_obj_type_flags == SIF_UNUSED)
+-      break;
+-  }
++  i = FreeSoundObject();
+   if (i >= MAX_SOUND_OBJECTS) {
+     LOG_WARNING << "PlayStream:Max Sounds Objects";
+     //		Int3();
+@@ -1323,14 +1323,14 @@ void hlsSystem::StopSound(int sound_obj_index, uint8_t f_stop_priority) {
+ // Stops all sounds attached to an object
+ void hlsSystem::StopObjectSound(int objhandle) {
+   int i;
+-  for (i = 0; i < MAX_SOUND_OBJECTS; i++)
++  for (i = 0; i < SoundObjectsEnd(); i++)
+     if (m_sound_objects[i].m_obj_type_flags & SIF_OBJ_UPDATE)
+       if (m_sound_objects[i].m_link_info.object_handle == objhandle)
+         StopSound(i, SKT_STOP_IMMEDIATELY);
+ }
+ // Set the volume for all the sounds attached to an object
+ void hlsSystem::SetVolumeObject(int objhandle, float volume) {
+-  for (int i = 0; i < MAX_SOUND_OBJECTS; i++)
++  for (int i = 0; i < SoundObjectsEnd(); i++)
+     if (m_sound_objects[i].m_obj_type_flags & SIF_OBJ_UPDATE)
+       if (m_sound_objects[i].m_link_info.object_handle == objhandle)
+         m_sound_objects[i].volume_3d = volume;
+diff --git a/sndlib/hlsoundlib.h b/sndlib/hlsoundlib.h
+index 4970ff2..e31fe21 100644
+--- a/sndlib/hlsoundlib.h
++++ b/sndlib/hlsoundlib.h
+@@ -207,6 +207,7 @@
+ #ifndef __HLSOUNDLIB_H__
+ #define __HLSOUNDLIB_H__
+ 
++#include "pagedtable.h"
+ #include "ssl_lib.h"
+ #include "object.h"
+ 
+@@ -214,16 +215,13 @@
+ 
+ #define MAX_SOUNDS_MIXED 40
+ #define MIN_SOUNDS_MIXED 20
+-#define MAX_SOUND_OBJECTS 512 // was 3000
++#define MAX_SOUND_OBJECTS 3000 // memory only for the most that were in use
+ 
+ extern char Sound_quality;
+ extern char Sound_mixer;
+ extern char Sound_card_name[];
+ 
+ class sound_object {
+-public:
+-  sound_object() { m_obj_type_flags = SIF_UNUSED; }
+-
+ public:
+   uint32_t m_obj_type_flags;
+   int m_sound_uid;
+@@ -248,7 +246,15 @@ public:
+ class hlsSystem {
+   int m_f_hls_system_init;
+ 
+-  class sound_object m_sound_objects[MAX_SOUND_OBJECTS];
++  PagedTable<sound_object, MAX_SOUND_OBJECTS, 64> m_sound_objects;
++  // Entries below this may be in use
++  int SoundObjectsEnd() const {
++    int n = 0;
++    while (n < MAX_SOUND_OBJECTS && m_sound_objects.has(n))
++      n += 64;
++    return n < MAX_SOUND_OBJECTS ? n : MAX_SOUND_OBJECTS;
++  }
++  int FreeSoundObject(); // first one not in use, MAX_SOUND_OBJECTS if there is none
+ 
+   float m_master_volume;
+   int m_sounds_played;

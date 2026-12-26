@@ -1,0 +1,316 @@
+From df8ca92f87d5f24da743eb8aaf654c15a16fcd45 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:27:02 +0100
+Subject: [PATCH 30/36] Rooms: texture coordinates right after the vertex list
+ of a face, no pointer to them
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/LoadLevel.cpp     | 34 ++++++++++++++---------------
+ Descent3/TelComAutoMap.cpp |  4 ++--
+ Descent3/damage.cpp        |  4 ++--
+ Descent3/render.cpp        | 44 +++++++++++++++++++-------------------
+ Descent3/room.cpp          | 19 ++++++----------
+ Descent3/room_external.h   |  4 +++-
+ physics/collide.cpp        |  8 +++----
+ 7 files changed, 57 insertions(+), 60 deletions(-)
+
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index 6f05007..a69c262 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -2001,9 +2001,9 @@ int ReadFace(CFILE *ifile, face *fp, int version) {
+       LOG_WARNING.printf("Face with a texture range of %.1f to %.1f: clamped", lo, hi);
+     for (i = 0; i < fp->num_verts; i++)
+       if (c == us)
+-        fp->face_uvls[i].u = c[i] - base;
++        fp->face_uvls()[i].u = c[i] - base;
+       else
+-        fp->face_uvls[i].v = c[i] - base;
++        fp->face_uvls()[i].v = c[i] - base;
+   }
+ 
+   // Read flags
+@@ -2066,19 +2066,19 @@ int ReadFace(CFILE *ifile, face *fp, int version) {
+ 
+     // Read UV2s
+     for (i = 0; i < fp->num_verts; i++) {
+-      fp->face_uvls[i].u2 = cf_ReadFloat(ifile);
+-      fp->face_uvls[i].v2 = cf_ReadFloat(ifile);
++      fp->face_uvls()[i].u2 = cf_ReadFloat(ifile);
++      fp->face_uvls()[i].v2 = cf_ReadFloat(ifile);
+ 
+       // Stupid fix for bad lightmap uvs
+-      if (fp->face_uvls[i].u2 < 0)
+-        fp->face_uvls[i].u2 = 0;
+-      if (fp->face_uvls[i].u2 > 1)
+-        fp->face_uvls[i].u2 = 1.0;
+-
+-      if (fp->face_uvls[i].v2 < 0)
+-        fp->face_uvls[i].v2 = 0;
+-      if (fp->face_uvls[i].v2 > 1)
+-        fp->face_uvls[i].v2 = 1.0;
++      if (fp->face_uvls()[i].u2 < 0)
++        fp->face_uvls()[i].u2 = 0;
++      if (fp->face_uvls()[i].u2 > 1)
++        fp->face_uvls()[i].u2 = 1.0;
++
++      if (fp->face_uvls()[i].v2 < 0)
++        fp->face_uvls()[i].v2 = 0;
++      if (fp->face_uvls()[i].v2 > 1)
++        fp->face_uvls()[i].v2 = 1.0;
+     }
+   }
+ 
+@@ -4361,8 +4361,8 @@ int WriteFace(CFILE *ofile, face *fp) {
+   fp->flags &= ~FF_VERTEX_ALPHA;
+ 
+   for (i = 0; i < fp->num_verts; i++) {
+-    cf_WriteFloat(ofile, fp->face_uvls[i].u);
+-    cf_WriteFloat(ofile, fp->face_uvls[i].v);
++    cf_WriteFloat(ofile, fp->face_uvls()[i].u);
++    cf_WriteFloat(ofile, fp->face_uvls()[i].v);
+     cf_WriteByte(ofile, 255);
+ 
+   }
+@@ -4385,8 +4385,8 @@ int WriteFace(CFILE *ofile, face *fp) {
+     cf_WriteShort(ofile, (uint16_t)LightmapInfoRemap[fp->lmi_handle]);
+ 
+     for (i = 0; i < fp->num_verts; i++) {
+-      cf_WriteFloat(ofile, fp->face_uvls[i].u2);
+-      cf_WriteFloat(ofile, fp->face_uvls[i].v2);
++      cf_WriteFloat(ofile, fp->face_uvls()[i].u2);
++      cf_WriteFloat(ofile, fp->face_uvls()[i].v2);
+     }
+   }
+ 
+diff --git a/Descent3/TelComAutoMap.cpp b/Descent3/TelComAutoMap.cpp
+index 9f3c453..ad65d96 100644
+--- a/Descent3/TelComAutoMap.cpp
++++ b/Descent3/TelComAutoMap.cpp
+@@ -517,8 +517,8 @@ void TCAMRenderRoom(int roomnum) {
+         g3Point *p = &pointbuffer[t];
+         pointlist[t] = p;
+ 
+-        float u = fp->face_uvls[t].u2 * w;
+-        float v = fp->face_uvls[t].v2 * h;
++        float u = fp->face_uvls()[t].u2 * w;
++        float v = fp->face_uvls()[t].v2 * h;
+ 
+         int int_u = u;
+         int int_v = v;
+diff --git a/Descent3/damage.cpp b/Descent3/damage.cpp
+index 459be3a..d3375a3 100644
+--- a/Descent3/damage.cpp
++++ b/Descent3/damage.cpp
+@@ -1535,11 +1535,11 @@ void BreakGlassFace(room *rp, int facenum, vector *hitpnt, vector *hitvec) {
+ 
+   // Create shards
+   vector prevpoint = rp->verts[fp->face_verts[fp->num_verts - 1]];
+-  float prev_u = fp->face_uvls[fp->num_verts - 1].u, prev_v = fp->face_uvls[fp->num_verts - 1].v;
++  float prev_u = fp->face_uvls()[fp->num_verts - 1].u, prev_v = fp->face_uvls()[fp->num_verts - 1].v;
+   for (int vertnum = 0; vertnum < fp->num_verts;) {
+     int objnum;
+     vector curpoint = rp->verts[fp->face_verts[vertnum]], center;
+-    float cur_u = fp->face_uvls[vertnum].u, cur_v = fp->face_uvls[vertnum].v;
++    float cur_u = fp->face_uvls()[vertnum].u, cur_v = fp->face_uvls()[vertnum].v;
+ 
+     // Check if should split edge
+     if (vm_VectorDistanceQuick(&prevpoint, &curpoint) > SHARD_MAX_EDGE_LEN) {
+diff --git a/Descent3/render.cpp b/Descent3/render.cpp
+index 462396f..8f10ec0 100644
+--- a/Descent3/render.cpp
++++ b/Descent3/render.cpp
+@@ -1233,8 +1233,8 @@ void RenderSpecularFaces(room *rp) {
+       pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+       g3Point *p = &pointbuffer[vn];
+       pointlist[vn] = p;
+-      p->p3_uvl.u = fp->face_uvls[vn].u2;
+-      p->p3_uvl.v = fp->face_uvls[vn].v2;
++      p->p3_uvl.u = fp->face_uvls()[vn].u2;
++      p->p3_uvl.v = fp->face_uvls()[vn].v2;
+ 
+       p->p3_flags |= PF_UV;
+     }
+@@ -1327,8 +1327,8 @@ void RenderSpecularFacesFlat(room *rp) {
+       int r, g, b;
+       float vr, vg, vb;
+ 
+-      u = fp->face_uvls[vn].u2 * w;
+-      v = fp->face_uvls[vn].v2 * h;
++      u = fp->face_uvls()[vn].u2 * w;
++      v = fp->face_uvls()[vn].v2 * h;
+       int_u = u;
+       int_v = v;
+       texel = data[int_v * w + int_u];
+@@ -1432,8 +1432,8 @@ void RenderSpecularFacesFlat(room *rp) {
+         pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+         g3Point *p = &pointbuffer[vn];
+         pointlist[vn] = p;
+-        p->p3_uvl.u = fp->face_uvls[vn].u;
+-        p->p3_uvl.v = fp->face_uvls[vn].v;
++        p->p3_uvl.u = fp->face_uvls()[vn].u;
++        p->p3_uvl.v = fp->face_uvls()[vn].v;
+         p->p3_a = 1.0;
+         p->p3_r = rv;
+         p->p3_g = gv;
+@@ -1471,8 +1471,8 @@ void RenderSpecularFacesFlat(room *rp) {
+       pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+       g3Point *p = &pointbuffer[vn];
+       pointlist[vn] = p;
+-      p->p3_uvl.u = fp->face_uvls[vn].u;
+-      p->p3_uvl.v = fp->face_uvls[vn].v;
++      p->p3_uvl.u = fp->face_uvls()[vn].u;
++      p->p3_uvl.v = fp->face_uvls()[vn].v;
+       p->p3_a = 1.0;
+       p->p3_r = std::min<float>(1.0, Smooth_verts[fp->face_verts[vn]].r * reflect);
+       p->p3_g = std::min<float>(1.0, Smooth_verts[fp->face_verts[vn]].g * reflect);
+@@ -1652,8 +1652,8 @@ void RenderLightmapFace(room *rp, int facenum) {
+       pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+       g3Point *p = &pointbuffer[vn];
+       pointlist[vn] = p;
+-      p->p3_uvl.u = fp->face_uvls[vn].u2 * xscalar;
+-      p->p3_uvl.v = fp->face_uvls[vn].v2 * yscalar;
++      p->p3_uvl.u = fp->face_uvls()[vn].u2 * xscalar;
++      p->p3_uvl.v = fp->face_uvls()[vn].v2 * yscalar;
+ 
+       p->p3_flags |= PF_UV + PF_L + PF_RGBA; // has uv and l set
+       p->p3_uvl.l = 1.0;
+@@ -1665,8 +1665,8 @@ void RenderLightmapFace(room *rp, int facenum) {
+       pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+       g3Point *p = &pointbuffer[vn];
+       pointlist[(fp->num_verts - 1) - vn] = p;
+-      p->p3_uvl.u = fp->face_uvls[vn].u2 * xscalar;
+-      p->p3_uvl.v = fp->face_uvls[vn].v2 * yscalar;
++      p->p3_uvl.u = fp->face_uvls()[vn].u2 * xscalar;
++      p->p3_uvl.v = fp->face_uvls()[vn].v2 * yscalar;
+ 
+       p->p3_flags |= PF_UV + PF_L + PF_RGBA; // has uv and l set
+       p->p3_uvl.l = 1.0;
+@@ -1744,10 +1744,10 @@ void RenderFace(room *rp, int facenum) {
+       pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+       g3Point *p = &pointbuffer[vn];
+       pointlist[(fp->num_verts - 1) - vn] = p;
+-      p->p3_uvl.u = fp->face_uvls[vn].u;
+-      p->p3_uvl.v = fp->face_uvls[vn].v;
+-      p->p3_uvl.u2 = fp->face_uvls[vn].u2;
+-      p->p3_uvl.v2 = fp->face_uvls[vn].v2;
++      p->p3_uvl.u = fp->face_uvls()[vn].u;
++      p->p3_uvl.v = fp->face_uvls()[vn].v;
++      p->p3_uvl.u2 = fp->face_uvls()[vn].u2;
++      p->p3_uvl.v2 = fp->face_uvls()[vn].v2;
+ 
+       p->p3_flags |= PF_UV + PF_L + PF_UV2; // has uv and l set
+ #ifndef RELEASE
+@@ -1771,10 +1771,10 @@ void RenderFace(room *rp, int facenum) {
+       pointbuffer[vn] = World_point_buffer[rp->wpb_index + fp->face_verts[vn]];
+       g3Point *p = &pointbuffer[vn];
+       pointlist[vn] = p;
+-      p->p3_uvl.u = fp->face_uvls[vn].u;
+-      p->p3_uvl.v = fp->face_uvls[vn].v;
+-      p->p3_uvl.u2 = fp->face_uvls[vn].u2;
+-      p->p3_uvl.v2 = fp->face_uvls[vn].v2;
++      p->p3_uvl.u = fp->face_uvls()[vn].u;
++      p->p3_uvl.v = fp->face_uvls()[vn].v;
++      p->p3_uvl.u2 = fp->face_uvls()[vn].u2;
++      p->p3_uvl.v2 = fp->face_uvls()[vn].v2;
+ 
+       p->p3_flags |= PF_UV + PF_L + PF_UV2; // has uv and l set
+ #ifndef RELEASE
+@@ -1819,8 +1819,8 @@ void RenderFace(room *rp, int facenum) {
+       int h = lm_h(lm_handle);
+ 
+       for (int i = 0; i < fp->num_verts; i++) {
+-        float u = fp->face_uvls[i].u2 * (w - 1);
+-        float v = fp->face_uvls[i].v2 * (h - 1);
++        float u = fp->face_uvls()[i].u2 * (w - 1);
++        float v = fp->face_uvls()[i].v2 * (h - 1);
+         g3Point *p = &pointbuffer[i];
+         int int_u = u;
+         int int_v = v;
+diff --git a/Descent3/room.cpp b/Descent3/room.cpp
+index b4f3c28..d06798e 100644
+--- a/Descent3/room.cpp
++++ b/Descent3/room.cpp
+@@ -493,7 +493,7 @@ void RoomMemInit(int nverts, int nfaces, int nfaceverts, int nportals) {
+   size += nfaces * sizeof(*Rooms[0].faces);
+   size += nverts * sizeof(*Rooms[0].verts);
+   size += nportals * sizeof(*Rooms[0].portals);
+-  size += nfaceverts * (sizeof(*Rooms[0].faces[0].face_verts) + sizeof(*Rooms[0].faces[0].face_uvls));
++  size += nfaceverts * (sizeof(*Rooms[0].faces[0].face_verts) + sizeof(roomUVL));
+   size += MAX_ROOMS * 3 * sizeof(void *);
+ 
+   if (Room_mem_buf)
+@@ -618,13 +618,9 @@ void InitRoomFace(face *fp, int nverts) {
+   fp->special_handle = BAD_SPECIAL_FACE_INDEX;
+   fp->light_multiple = 4;
+ 
+-  fp->face_verts = RoomMemAlloc<short>(nverts);
++  static_assert(sizeof(roomUVL) % sizeof(short) == 0 && alignof(roomUVL) == alignof(short));
++  fp->face_verts = RoomMemAlloc<short>(nverts * (1 + sizeof(roomUVL) / sizeof(short)));
+   ASSERT(fp->face_verts != nullptr);
+-  fp->face_uvls = RoomMemAlloc<roomUVL>(nverts);
+-  ASSERT(fp->face_uvls != nullptr);
+-
+-  ASSERT(fp->face_verts);
+-  ASSERT(fp->face_uvls);
+ }
+ 
+ // Finds out if we are in a room or outside the mine (-1 if we are outside)
+@@ -768,7 +764,6 @@ void FreeRoomFace(face *fp) {
+   }
+ 
+   RoomMemFree(fp->face_verts);
+-  RoomMemFree(fp->face_uvls);
+ }
+ 
+ // Finds the center point of a room
+@@ -1072,10 +1067,10 @@ void FindPointUV(float *u, float *v, const vector *pnt, const room *rp, const fa
+   k0 = ((-k1 * v1[t]) + checkp[t] - p1[t]) / v0[t];
+ 
+   // Compute u & v values
+-  *u = fp->face_uvls[1].u + (k0 * (fp->face_uvls[0].u - fp->face_uvls[1].u)) +
+-       (k1 * (fp->face_uvls[2].u - fp->face_uvls[1].u));
+-  *v = fp->face_uvls[1].v + (k0 * (fp->face_uvls[0].v - fp->face_uvls[1].v)) +
+-       (k1 * (fp->face_uvls[2].v - fp->face_uvls[1].v));
++  *u = fp->face_uvls()[1].u + (k0 * (fp->face_uvls()[0].u - fp->face_uvls()[1].u)) +
++       (k1 * (fp->face_uvls()[2].u - fp->face_uvls()[1].u));
++  *v = fp->face_uvls()[1].v + (k0 * (fp->face_uvls()[0].v - fp->face_uvls()[1].v)) +
++       (k1 * (fp->face_uvls()[2].v - fp->face_uvls()[1].v));
+ }
+ 
+ // Check if a particular point on a wall is a transparent pixel
+diff --git a/Descent3/room_external.h b/Descent3/room_external.h
+index fa9d55b..f96bbea 100644
+--- a/Descent3/room_external.h
++++ b/Descent3/room_external.h
+@@ -195,7 +195,9 @@ struct face {
+   int8_t portal_num; // which portal this face is part of, or -1 if none
+ 
+   int16_t *face_verts;       // index into list of vertices for this face
+-  roomUVL *face_uvls;      // index into list of uvls for this face
++  roomUVL *face_uvls() const { // list of uvls for this face: right after the vertices
++    return reinterpret_cast<roomUVL *>(face_verts + num_verts);
++  }
+   vector normal;           // the surface normal of this face
+   int16_t tmap;              // texture numbers for this face
+   uint16_t lmi_handle;       // the lightmap info number for this face
+diff --git a/physics/collide.cpp b/physics/collide.cpp
+index 628d02b..8935e0c 100644
+--- a/physics/collide.cpp
++++ b/physics/collide.cpp
+@@ -967,10 +967,10 @@ void FindHitpointUV(float *u, float *v, vector *point, room *rp, int facenum) {
+ 
+   // mprintf(0," k0,k1  = %x,%x\n",k0,k1);
+ 
+-  *u = fp->face_uvls[1].u + (k0 * (fp->face_uvls[0].u - fp->face_uvls[1].u)) +
+-       (k1 * (fp->face_uvls[2].u - fp->face_uvls[1].u));
+-  *v = fp->face_uvls[1].v + (k0 * (fp->face_uvls[0].v - fp->face_uvls[1].v)) +
+-       (k1 * (fp->face_uvls[2].v - fp->face_uvls[1].v));
++  *u = fp->face_uvls()[1].u + (k0 * (fp->face_uvls()[0].u - fp->face_uvls()[1].u)) +
++       (k1 * (fp->face_uvls()[2].u - fp->face_uvls()[1].u));
++  *v = fp->face_uvls()[1].v + (k0 * (fp->face_uvls()[0].v - fp->face_uvls()[1].v)) +
++       (k1 * (fp->face_uvls()[2].v - fp->face_uvls()[1].v));
+ 
+   // mprintf(0," u,v    = %x,%x\n",*u,*v);
+ }

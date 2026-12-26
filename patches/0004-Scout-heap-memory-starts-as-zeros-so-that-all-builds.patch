@@ -1,0 +1,33 @@
+From 97ddee5542282dd63355992fdbc41517704fc206 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:43:47 +0100
+Subject: [PATCH 04/36] Scout: heap memory starts as zeros, so that all builds
+ play the same game
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/scout_heap.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/renderer/scout_heap.cpp b/renderer/scout_heap.cpp
+index 5f26319..e3227d5 100644
+--- a/renderer/scout_heap.cpp
++++ b/renderer/scout_heap.cpp
+@@ -15,6 +15,7 @@
+ 
+ extern "C" {
+ void *__libc_malloc(size_t);
++void *__libc_calloc(size_t, size_t);
+ void __libc_free(void *);
+ void *__libc_calloc(size_t, size_t);
+ void *__libc_realloc(void *, size_t);
+@@ -186,7 +187,8 @@ size_t scout_heap_peak(bool reset) {
+ void *scout_host_malloc(size_t n) { ScoutHostScope s; return malloc(n); }
+ void *scout_host_realloc(void *p, size_t n) { ScoutHostScope s; return realloc(p, n); }
+ extern "C" {
+-void *malloc(size_t n) { void *p = __libc_malloc(n); add(p, RA); return p; }
++// Zeros: the thief's script (scripts/AIGame.cpp, thief_data) reads fields it never set, so two builds differ otherwise
++void *malloc(size_t n) { void *p = __libc_calloc(1, n); add(p, RA); return p; }
+ void free(void *p) { sub(p); __libc_free(p); }
+ void *calloc(size_t a, size_t b) { void *p = __libc_calloc(a, b); add(p, RA); return p; }
+ void *realloc(void *o, size_t n) {

@@ -1,0 +1,165 @@
+From f94b28d3a120c8493ad49ce7a8c6d3f0ff182125 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:44:38 +0100
+Subject: [PATCH 14/36] Textures: half as wide and high in memory
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/init.cpp        |  2 ++
+ Descent3/procedurals.cpp |  8 ++++++--
+ Descent3/vclip.cpp       |  2 +-
+ bitmap/bitmain.cpp       | 43 ++++++++++++++++++++++++++++++++++++++--
+ lib/bitmap.h             |  4 +++-
+ 5 files changed, 53 insertions(+), 6 deletions(-)
+
+diff --git a/Descent3/init.cpp b/Descent3/init.cpp
+index 9ff1375..80b694c 100644
+--- a/Descent3/init.cpp
++++ b/Descent3/init.cpp
+@@ -1076,6 +1076,8 @@ void PreInitD3Systems() {
+   }
+   if (int arg = FindArg("-texstore")) // limit of the bitmap store in kB, -1: none
+     Bitmap_store_limit = atoi(GetArg(arg + 1)) < 0 ? -1 : atoi(GetArg(arg + 1)) * 1000;
++  if (FindArg("-fulltex")) // textures as in the files, not half as wide and high
++    Bitmap_store_half = false;
+   // For the client and the server, this turns off the bitmap exchange system.
+   if (FindArg("-nomultibmp"))
+     Use_file_xfer = 0;
+diff --git a/Descent3/procedurals.cpp b/Descent3/procedurals.cpp
+index 652bd44..70c5477 100644
+--- a/Descent3/procedurals.cpp
++++ b/Descent3/procedurals.cpp
+@@ -927,6 +927,8 @@ void DrawWaterNoLight(int handle) {
+   int dest_bitmap = procedural->procedural_bitmap;
+   uint16_t *dest_data = (uint16_t *)bm_data(dest_bitmap, 0);
+   uint16_t *src_data = (uint16_t *)bm_data(GameTextures[handle].bm_handle, 0);
++  const int src_width = bm_w(GameTextures[handle].bm_handle, 0); // can be half of PROC_SIZE, see Bitmap_store_half
++  const int src_shift = src_width < PROC_SIZE, src_stride = src_shift ? src_width : PROC_SIZE;
+   int16_t *ptr = (int16_t *)procedural->proc1;
+   for (y = 0; y < PROC_SIZE; y++) {
+     for (x = 0; x < PROC_SIZE; x++, offset++) {
+@@ -945,7 +947,7 @@ void DrawWaterNoLight(int handle) {
+ 
+       int yoffset = (y + (dy >> 3)) % PROC_SIZE;
+       int xoffset = (x + (dx >> 3)) % PROC_SIZE;
+-      dest_data[offset] = src_data[yoffset * PROC_SIZE + xoffset];
++      dest_data[offset] = src_data[(yoffset >> src_shift) * src_stride + (xoffset >> src_shift)];
+     }
+   }
+ }
+@@ -958,6 +960,8 @@ void DrawWaterWithLight(int handle, int lightval) {
+   int dest_bitmap = procedural->procedural_bitmap;
+   uint16_t *dest_data = (uint16_t *)bm_data(dest_bitmap, 0);
+   uint16_t *src_data = (uint16_t *)bm_data(GameTextures[handle].bm_handle, 0);
++  const int src_width = bm_w(GameTextures[handle].bm_handle, 0); // can be half of PROC_SIZE, see Bitmap_store_half
++  const int src_shift = src_width < PROC_SIZE, src_stride = src_shift ? src_width : PROC_SIZE;
+   int16_t *ptr = (int16_t *)procedural->proc1;
+   for (y = 0; y < PROC_SIZE; y++) {
+     int ychange, ychange2;
+@@ -987,7 +991,7 @@ void DrawWaterWithLight(int handle, int lightval) {
+       xoffset &= (PROC_SIZE - 1);
+       ASSERT(yoffset >= 0);
+       ASSERT(xoffset >= 0);
+-      c = src_data[yoffset * PROC_SIZE + xoffset];
++      c = src_data[(yoffset >> src_shift) * src_stride + (xoffset >> src_shift)];
+       int l = (NUM_WATER_SHADES / 2) - (dx >> lightval);
+       if (l > (NUM_WATER_SHADES - 1))
+         l = NUM_WATER_SHADES - 1;
+diff --git a/Descent3/vclip.cpp b/Descent3/vclip.cpp
+index 6138940..ed6f6da 100644
+--- a/Descent3/vclip.cpp
++++ b/Descent3/vclip.cpp
+@@ -420,7 +420,7 @@ void PageInVClip(int vcnum) {
+     // The bitmap store may drop the pixels and read them again
+     GameBitmaps[n].src_file = vc->name;
+     GameBitmaps[n].src_offset = offset;
+-    bm_StoreAdd(n);
++    bm_StoreAdd(n, true);
+     bm_StoreFrame();
+   }
+ 
+diff --git a/bitmap/bitmain.cpp b/bitmap/bitmain.cpp
+index 27fc517..4095d60 100644
+--- a/bitmap/bitmain.cpp
++++ b/bitmap/bitmain.cpp
+@@ -605,6 +605,7 @@ void bm_FreeBitmap(int handle) {
+ // bm_data() is good until then.
+ int Bitmap_store_limit = 3000000;
+ int Bitmap_store_bytes = 0;
++bool Bitmap_store_half = true;
+ int Bitmap_store_pageins = 0, Bitmap_store_pagein_bytes = 0;
+ int (*Bitmap_vclip_reader)(const char *file, uint32_t offset) = nullptr;
+ static uint16_t Bitmap_epoch = 1;
+@@ -641,9 +642,47 @@ void bm_StoreFrame() {
+   bm_StoreTrim();
+ }
+ 
+-void bm_StoreAdd(int handle) {
++// Makes a texture of 64x64 or more half as wide and high: the second mip level becomes the first, or 2x2 pixels one
++static void bm_StoreHalve(int handle) {
++  bms_bitmap &b = GameBitmaps[handle];
++  int w = b.width, h = b.height;
++  if (w < 64 || w != h || (b.flags & (BF_COMPRESSABLE)))
++    return;
++  int before = bm_StoreSize(handle);
++  if (b.flags & BF_MIPMAPPED) {
++    memmove(b.data16, b.data16 + w * h, w * h * 2 / 3);
++  } else {
++    bool f4444 = b.format == BITMAP_FORMAT_4444;
++    const int shift[4] = {0, f4444 ? 4 : 5, f4444 ? 8 : 10, f4444 ? 12 : 15};
++    const int mask[4] = {f4444 ? 15 : 31, f4444 ? 15 : 31, f4444 ? 15 : 31, f4444 ? 15 : 1};
++    for (int y = 0; y < h / 2; y++)
++      for (int x = 0; x < w / 2; x++) {
++        const uint16_t *s = b.data16 + y * 2 * w + x * 2;
++        const uint16_t p[4] = {s[0], s[1], s[w], s[w + 1]};
++        int out = 0, a = 0;
++        for (int k = 0; k < 4; k++) // the alpha is a weight for the colours
++          a += p[k] >> shift[3] & mask[3];
++        for (int c = 0; c < 3; c++) {
++          int sum = 0;
++          for (int k = 0; k < 4; k++)
++            sum += (p[k] >> shift[c] & mask[c]) * (p[k] >> shift[3] & mask[3]);
++          out |= (a ? sum / a : 0) << shift[c];
++        }
++        out |= (f4444 ? a / 4 : a >= 2) << shift[3];
++        b.data16[y * (w / 2) + x] = out;
++      }
++  }
++  b.width = w / 2;
++  b.height = h / 2;
++  b.data16 = (uint16_t *)mem_realloc(b.data16, bm_StoreSize(handle));
++  Bitmap_memory_used -= before - bm_StoreSize(handle);
++}
++
++void bm_StoreAdd(int handle, bool texture) {
+   if (GameBitmaps[handle].flags & (BF_PAGED | BF_NOT_RESIDENT))
+     return;
++  if (Bitmap_store_half && texture)
++    bm_StoreHalve(handle);
+   GameBitmaps[handle].flags |= BF_PAGED;
+   GameBitmaps[handle].last_use = Bitmap_epoch;
+   Bitmap_store_bytes += bm_StoreSize(handle);
+@@ -1129,7 +1168,7 @@ int bm_MakeBitmapResident(int handle) {
+     if (ok > 0) // DAJ -1FIX
+     {
+       GameBitmaps[handle].flags &= ~(BF_NOT_RESIDENT | BF_PAGED);
+-      bm_StoreAdd(handle);
++      bm_StoreAdd(handle, GameBitmaps[handle].src_file || bm_mipped(handle));
+       Bitmap_store_pageins++;
+       Bitmap_store_pagein_bytes += bm_StoreSize(handle);
+       bm_StoreTrim();
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index e7619c3..873177a 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -84,7 +84,9 @@ extern int Bitmap_store_limit;          // bytes; -1: no limit
+ extern int Bitmap_store_bytes;          // resident pixels of paged bitmaps
+ extern int Bitmap_store_pageins, Bitmap_store_pagein_bytes;
+ void bm_StoreFrame();                   // Start of a frame, or a point in a load where no pixel pointer is held
+-void bm_StoreAdd(int handle);           // The pixels of this bitmap can be read again from now on
++// The pixels of this bitmap can be read again from now on.  A texture is made half as wide and high (Bitmap_store_half).
++void bm_StoreAdd(int handle, bool texture);
++extern bool Bitmap_store_half; // -fulltex: off
+ // Reads one frame of a vclip again and returns it as a new bitmap (vclip.cpp)
+ extern int (*Bitmap_vclip_reader)(const char *file, uint32_t offset);
+ 

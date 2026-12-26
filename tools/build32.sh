@@ -34,8 +34,8 @@ C
   f="-m32 -msse2 -mfpmath=sse -march=x86-64 -mtune=generic -D_FILE_OFFSET_BITS=64 -isystem $d/inc"
   cmake -G Ninja -S "$here/upstream" -B "$b" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_LOGGER=ON -DENABLE_MOCK_CLOCK=ON \
     -DUSE_VCPKG=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-    -DCMAKE_C_FLAGS="$f" -DCMAKE_CXX_FLAGS="$f" -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O2 -g1 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g1 -DNDEBUG" \
+    -DCMAKE_C_FLAGS="$f" -DCMAKE_CXX_FLAGS="$f" -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O2 -g1 -ftrivial-auto-var-init=zero -DNDEBUG" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g1 -ftrivial-auto-var-init=zero -DNDEBUG" \
     -DCMAKE_EXE_LINKER_FLAGS="-rdynamic" -DCMAKE_PREFIX_PATH="$d/cmake" -DSDL3_DIR="$d/cmake" -Dplog_DIR="$d/cmake" -Dglm_DIR="$d/cmake" \
     -DZLIB_LIBRARY="$d/lib32/libz.so" -DZLIB_INCLUDE_DIR=/usr/include -DCPP_HTTPLIB_HEADER="$d/inc/httplib.h" || exit 1
 fi
-exec taskset -c "${CPUS:-12,13}" ninja -C "$b" -j2 $NINJAFLAGS ${TARGETS:-Descent3 HogFull}
+exec taskset -c "${CPUS:-4,5}" ninja -C "$b" -j2 $NINJAFLAGS ${TARGETS:-Descent3 HogFull}

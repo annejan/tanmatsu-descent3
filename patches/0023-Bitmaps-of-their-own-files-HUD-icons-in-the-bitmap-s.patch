@@ -1,0 +1,117 @@
+From 8a69de6a587a8d0c4ed16fda48ce268c9ce1519c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:11:54 +0100
+Subject: [PATCH 23/36] Bitmaps of their own files (HUD, icons) in the bitmap
+ store; TelCom background only while it is open
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/TelCom.cpp | 15 +++++++++++----
+ bitmap/bitmain.cpp  | 20 ++++++++++++++++++++
+ lib/bitmap.h        |  1 +
+ 3 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/Descent3/TelCom.cpp b/Descent3/TelCom.cpp
+index f3a5439..bc07ba4 100644
+--- a/Descent3/TelCom.cpp
++++ b/Descent3/TelCom.cpp
+@@ -574,9 +574,6 @@ void TelComInit(void) {
+     return;
+   }
+ 
+-  if (!LoadTelcomBitmap(TELCOM_DISPLAY_OGF, &Telcom_bitmap))
+-    Error("Unable to open %s in TelCom system.", TELCOM_DISPLAY_OGF);
+-
+   TelCom_init = true;
+ 
+   // init telcom system structs
+@@ -588,7 +585,10 @@ void TelComInit(void) {
+ }
+ 
+ // Cleanup crew, don't worry about calling this guy, it's an atexit() in the init
+-void TelComFree() { bm_DestroyChunkedBitmap(&Telcom_bitmap); }
++void TelComFree() {
++  if (Telcom_bitmap.bm_array)
++    bm_DestroyChunkedBitmap(&Telcom_bitmap);
++}
+ 
+ // This is the main loop for the active TelCom...think of it as a void main(void)
+ void TelComMain(bool ingame, bool SelectShip) {
+@@ -801,6 +801,10 @@ bool TelComShow(bool ingame, bool ShipSelect) {
+     return false;
+   }
+ 
++  // The background is in memory only while the TelCom is open
++  if (!Telcom_bitmap.bm_array && !LoadTelcomBitmap(TELCOM_DISPLAY_OGF, &Telcom_bitmap))
++    Error("Unable to open %s in TelCom system.", TELCOM_DISPLAY_OGF);
++
+   // Set Screen mode
+   old_sm = GetScreenMode();
+   SetScreenMode(SM_MENU);
+@@ -873,6 +877,9 @@ telcom_bad_error:
+   rend_SetFiltering(1);
+   rend_SetWrapType(WT_WRAP);
+ 
++  bm_DestroyChunkedBitmap(&Telcom_bitmap);
++  Telcom_bitmap.bm_array = nullptr;
++
+   Skip_render_game_frame = false;
+ 
+   return Telcom_exit_to_mainmenu;
+diff --git a/bitmap/bitmain.cpp b/bitmap/bitmain.cpp
+index 4095d60..bf227a2 100644
+--- a/bitmap/bitmain.cpp
++++ b/bitmap/bitmain.cpp
+@@ -617,6 +617,13 @@ static int bm_StoreSize(int handle) {
+   return size + 2;
+ }
+ 
++static uint32_t bm_StoreHash(int handle) {
++  uint32_t h = 2166136261u;
++  for (int i = 0; i < (bm_StoreSize(handle) - 2) / 2; i++)
++    h = (h ^ GameBitmaps[handle].data16[i]) * 16777619u;
++  return h | 1;
++}
++
+ static void bm_StoreTrim() {
+   while (Bitmap_store_limit >= 0 && Bitmap_store_bytes > Bitmap_store_limit) {
+     int best = -1, best_age = 0;
+@@ -632,6 +639,11 @@ static void bm_StoreTrim() {
+     }
+     if (best < 0)
+       return; // all in use now
++    if (GameBitmaps[best].hash && GameBitmaps[best].hash != bm_StoreHash(best)) {
++      GameBitmaps[best].flags &= ~BF_PAGED; // the game drew into it
++      Bitmap_store_bytes -= bm_StoreSize(best);
++      continue;
++    }
+     bm_FreeBitmapData(best);
+   }
+ }
+@@ -943,6 +955,14 @@ int bm_AllocLoadFileBitmap(const char *fname, int mipped, int format) {
+ 
+   strcpy(GameBitmaps[n].name, name);
+ 
++  // Pictures of the HUD, icons, sparks: the store can read them again if the file has the name of the bitmap
++  if (filetype == BM_FILETYPE_TGA && !mipped && !overlay && !stricmp(filename, name)) {
++    if (GameBitmaps[n].format == BITMAP_FORMAT_4444)
++      GameBitmaps[n].flags |= BF_WANTS_4444;
++    GameBitmaps[n].hash = bm_StoreHash(n);
++    bm_StoreAdd(n, false);
++  }
++
+   // Insert into the hash table!
+   bm_insertNode(&GameBitmaps[n]);
+   return n; // We made it!
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index 873177a..dfa727b 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -66,6 +66,7 @@ struct bms_bitmap {
+   uint16_t flags;
+ 
+   uint16_t last_use;            // Epoch of the last bm_data() (see "The bitmap store" in bitmain.cpp)
++  uint32_t hash;     // of the pixels, for bitmaps that the game may draw into: a changed one stays (0: not checked)
+   uint32_t src_offset;          // Place in src_file, for a frame of a vclip
+   const char *src_file;         // The vclip file that holds this bitmap, or nullptr: a file with the bitmap's own name
+   char name[BITMAP_NAME_LEN]; // Whats the name of this bitmap? (ie SteelWall)

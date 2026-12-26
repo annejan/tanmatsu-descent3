@@ -1,0 +1,249 @@
+From f69c8d2f2dac4d59d645f8feb2ee29812a4ae9ea Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:49:41 +0100
+Subject: [PATCH 19/36] Lightmaps: read again from the level file, dropped by
+ least recent use above 1 MB
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/LoadLevel.cpp    | 17 ++++++++++
+ Descent3/gamesequence.cpp |  2 ++
+ Descent3/scout_tour.cpp   |  8 +++--
+ bitmap/lightmap.cpp       | 68 +++++++++++++++++++++++++++++++++++++--
+ lib/lightmap.h            | 13 ++++++++
+ renderer/scout.cpp        |  3 ++
+ 6 files changed, 106 insertions(+), 5 deletions(-)
+
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index 89e27e4..b051a46 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -2436,6 +2436,18 @@ void ReadCompressionShort(CFILE *fp, uint16_t *vals, int total) {
+   }
+ }
+ 
++// For the lightmap store
++static char Lightmap_level_file[_MAX_PATH];
++static bool ReadLightmapAgain(uint32_t offset, uint16_t *data, int total) {
++  CFILE *fp = cfopen(Lightmap_level_file, "rb");
++  if (!fp)
++    return false;
++  cfseek(fp, offset, SEEK_SET);
++  ReadCompressionShort(fp, data, total);
++  cfclose(fp);
++  return true;
++}
++
+ // Reads a room from a disk file
+ // Parameters:	ifile - file to read from
+ //					rp - room to read
+@@ -2724,7 +2736,10 @@ void ReadNewLightmapChunk(CFILE *fp, int version) {
+ 
+     lightmap_remap[i] = lm_handle;
+     uint16_t *data = (uint16_t *)lm_data(lm_handle);
++    uint32_t offset = cftell(fp);
+     ReadCompressionShort(fp, data, w * h);
++    lm_StoreAdd(lm_handle, offset);
++    lm_StoreFrame();
+   }
+ 
+   nummaps = cf_ReadInt(fp);
+@@ -3694,6 +3709,8 @@ int LoadLevel(char *filename, void (*cb_fn)(const char *, int, int)) {
+     retval = 0;
+     goto end_loadlevel;
+   }
++  snprintf(Lightmap_level_file, sizeof(Lightmap_level_file), "%s", filename);
++  Lightmap_store_reader = ReadLightmapAgain;
+ 
+   try { // catch cfile errors
+ 
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 9050920..9073a38 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1026,6 +1026,7 @@
+ #endif
+ 
+ #include "gamesequence.h"
++#include "lightmap.h"
+ 
+ #include "game.h"
+ #include "gameloop.h"
+@@ -1213,6 +1214,7 @@ bool GameSequencer() {
+         scout_tour_hook = scout_tour_step;
+         scout_game_frame(GameFrame);
+         bm_StoreFrame();
++        lm_StoreFrame();
+         World_point_buffer.reset();
+       }
+       break;
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 87cdff2..577db69 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -10,6 +10,7 @@
+ #include <vector>
+ 
+ #include "bitmap.h"
++#include "lightmap.h"
+ #include "polymodel.h"
+ #include "lightmap_info.h"
+ #include "Mission.h"
+@@ -226,9 +227,10 @@ void scout_tour_step(long game_frame) {
+               stat_level, m, sub, v, al, fc, fv, ka, kp, ticks, obj, Highest_object_index, Num_of_lightmap_info,
+               Highest_room_index + 1, (int)sizeof(object), (int)sizeof(bsp_info), (int)sizeof(polyface));
+     }
+-    static int pageins, pagein_bytes;
+-    fprintf(f, "B %ld store %d pageins %d bytes %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
+-            Bitmap_store_pagein_bytes - pagein_bytes);
++    static int pageins, pagein_bytes, lm_pageins;
++    fprintf(f, "B %ld store %d pageins %d bytes %d lightmaps %d pageins %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
++            Bitmap_store_pagein_bytes - pagein_bytes, Lightmap_store_bytes, Lightmap_store_pageins - lm_pageins);
++    lm_pageins = Lightmap_store_pageins;
+     pageins = Bitmap_store_pageins;
+     pagein_bytes = Bitmap_store_pagein_bytes;
+     fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
+diff --git a/bitmap/lightmap.cpp b/bitmap/lightmap.cpp
+index d359fe0..cd787f5 100644
+--- a/bitmap/lightmap.cpp
++++ b/bitmap/lightmap.cpp
+@@ -83,14 +83,68 @@ int lm_AllocLightmap(int w, int h) {
+ 
+   return n;
+ }
++int Lightmap_store_limit = 1000000;
++int Lightmap_store_bytes = 0, Lightmap_store_pageins = 0;
++bool (*Lightmap_store_reader)(uint32_t offset, uint16_t *data, int total) = nullptr;
++static uint16_t Lightmap_epoch = 1;
++
++static uint32_t lm_Hash(const bms_lightmap &l) {
++  uint32_t h = 2166136261u;
++  for (int i = 0; i < l.width * l.height; i++)
++    h = (h ^ l.data[i]) * 16777619u;
++  return h;
++}
++
++void lm_StoreAdd(int handle, uint32_t offset) {
++  bms_lightmap &l = GameLightmaps[handle];
++  l.stored = 1;
++  l.offset = offset;
++  l.last_use = Lightmap_epoch;
++  l.hash = lm_Hash(l);
++  Lightmap_store_bytes += l.width * l.height * 2;
++}
++
++void lm_StoreFrame() {
++  if (++Lightmap_epoch == 0)
++    Lightmap_epoch = 1;
++  while (Lightmap_store_limit >= 0 && Lightmap_store_bytes > Lightmap_store_limit) {
++    int best = -1, best_age = 1; // what the last frame used stays
++    for (int i = 0; i < MAX_LIGHTMAPS; i++) {
++      if (!GameLightmaps.has(i)) {
++        i |= 127;
++        continue;
++      }
++      const bms_lightmap &l = GameLightmaps[i];
++      int age = (uint16_t)(Lightmap_epoch - l.last_use);
++      if (l.used && l.stored && l.data && age > best_age) {
++        best = i;
++        best_age = age;
++      }
++    }
++    if (best < 0)
++      return;
++    bms_lightmap &l = GameLightmaps[best];
++    Lightmap_store_bytes -= l.width * l.height * 2;
++    if (lm_Hash(l) != l.hash) {
++      l.stored = 0; // changed: it cannot be read again
++      continue;
++    }
++    mem_free(l.data);
++    l.data = nullptr;
++  }
++}
++
+ // Given a handle, frees the lightmap memory and flags this lightmap as unused
+ void lm_FreeLightmap(int handle) {
+   if (GameLightmaps[handle].used < 1)
+     return;
+   GameLightmaps[handle].used--;
+   if (GameLightmaps[handle].used == 0) {
+-    if (GameLightmaps[handle].data != nullptr)
++    if (GameLightmaps[handle].data != nullptr) {
++      if (GameLightmaps[handle].stored)
++        Lightmap_store_bytes -= GameLightmaps[handle].width * GameLightmaps[handle].height * 2;
+       mem_free(GameLightmaps[handle].data);
++    }
+     Lightmap_mem_used -= (GameLightmaps[handle].width * GameLightmaps[handle].height * 2);
+ 
+     GameLightmaps[handle].data = nullptr;
+@@ -129,6 +183,16 @@ uint16_t *lm_data(int handle) {
+     return nullptr;
+   }
+ 
+-  d = GameLightmaps[handle].data;
++  bms_lightmap &l = GameLightmaps[handle];
++  l.last_use = Lightmap_epoch;
++  if (!l.data && l.stored) {
++    int size = l.width * l.height;
++    l.data = (uint16_t *)mem_malloc(size * 2);
++    if (!Lightmap_store_reader(l.offset, l.data, size))
++      LOG_ERROR.printf("Error paging in lightmap %d!", handle);
++    Lightmap_store_bytes += size * 2;
++    Lightmap_store_pageins++;
++  }
++  d = l.data;
+   return (d);
+ }
+diff --git a/lib/lightmap.h b/lib/lightmap.h
+index 9a1a5b2..107f49e 100644
+--- a/lib/lightmap.h
++++ b/lib/lightmap.h
+@@ -40,6 +40,10 @@ struct bms_lightmap {
+   int16_t cache_slot;         // for the renderers use
+   uint8_t square_res;         // for renderers use
+   uint8_t cx1, cy1, cx2, cy2; // Change x and y coords
++  uint8_t stored;             // the pixels came from the level file: the lightmap store may drop them
++  uint16_t last_use;          // epoch of the last lm_data()
++  uint32_t hash;              // of the pixels as read
++  uint32_t offset;            // where they are in the level file
+ };
+ 
+ extern PagedTable<bms_lightmap, MAX_LIGHTMAPS> GameLightmaps;
+@@ -49,6 +53,15 @@ void lm_InitLightmaps();
+ 
+ void lm_ShutdownLightmaps(void);
+ 
++// The lightmap store.  Lightmaps of the level file are dropped, least recent use first, when all of them together pass the
++// limit, and lm_data() reads them again.  One that the game changed since stays.  A pointer from lm_data() is good until
++// the next lm_StoreFrame().
++extern int Lightmap_store_limit; // bytes; -1: no limit
++extern int Lightmap_store_bytes, Lightmap_store_pageins;
++extern bool (*Lightmap_store_reader)(uint32_t offset, uint16_t *data, int total);
++void lm_StoreAdd(int handle, uint32_t offset); // the pixels are those of the level file at this offset
++void lm_StoreFrame();                          // once a frame
++
+ // Allocs a lightmap of w x h size
+ // Returns lightmap handle if successful, -1 if otherwise
+ int lm_AllocLightmap(int w, int h);
+diff --git a/renderer/scout.cpp b/renderer/scout.cpp
+index a3ca79e..c5ace7c 100644
+--- a/renderer/scout.cpp
++++ b/renderer/scout.cpp
+@@ -1,6 +1,7 @@
+ // Scout instrumentation for Descent 3 (tanmatsu-descent3). Not for a port.
+ #include "scout.h"
+ #include "bitmap.h"
++#include "lightmap.h"
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -255,6 +256,8 @@ void scout_poly(const void *verts, int stride, int nv, int textures, int alpha_t
+ void scout_bind(int slot, int handle, int lightmap) {
+   if (!lightmap)
+     bm_data(handle, 0); // a software renderer reads the pixels in every frame
++  else if (handle >= 0)
++    lm_data(handle);
+   bound[slot] = handle * 2 + lightmap;
+   scout_pic_bind(slot, handle, lightmap);
+ }

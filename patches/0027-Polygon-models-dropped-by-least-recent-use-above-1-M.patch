@@ -1,0 +1,1187 @@
+From edf38bf16024912d59da8ba8992178e918c1040c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:26:24 +0100
+Subject: [PATCH 27/36] Polygon models: dropped by least recent use above 1 MB,
+ read again on the next use
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/AImain.cpp          |   1 +
+ Descent3/LoadLevel.cpp       |   3 +-
+ Descent3/ObjInit.cpp         |   4 +-
+ Descent3/Player.cpp          |  10 ++--
+ Descent3/WeaponFire.cpp      |   6 +-
+ Descent3/attach.cpp          |   2 +-
+ Descent3/bsp.cpp             |   8 +--
+ Descent3/cockpit.cpp         |   8 +--
+ Descent3/demofile.cpp        |   2 +-
+ Descent3/doorway.cpp         |   2 +-
+ Descent3/fireball.cpp        |  12 ++--
+ Descent3/gamesave.cpp        |   2 +-
+ Descent3/gamesequence.cpp    |  20 ++++---
+ Descent3/hud.cpp             |   4 +-
+ Descent3/init.cpp            |   9 +++
+ Descent3/lighting.cpp        |   2 +-
+ Descent3/loadstate.cpp       |   5 +-
+ Descent3/multi_server.cpp    |   2 +-
+ Descent3/object.cpp          |   8 +--
+ Descent3/object_lighting.cpp |   6 +-
+ Descent3/osiris_predefs.cpp  |   6 +-
+ Descent3/renderobject.cpp    |   6 +-
+ Descent3/robotfire.cpp       |   6 +-
+ Descent3/scout_tour.cpp      |   8 ++-
+ Descent3/spew.cpp            |   4 +-
+ Descent3/splinter.cpp        |   2 +-
+ Descent3/viseffect.cpp       |   8 +--
+ Descent3/weapon.cpp          |   2 +-
+ model/polymodel.cpp          | 113 +++++++++++++++++++++++++----------
+ model/polymodel.h            |   6 ++
+ physics/findintersection.cpp |   4 +-
+ physics/newstyle_fi.cpp      |   4 +-
+ physics/physics.cpp          |  10 ++--
+ 33 files changed, 184 insertions(+), 111 deletions(-)
+
+diff --git a/Descent3/AImain.cpp b/Descent3/AImain.cpp
+index 848ba9d..8063417 100644
+--- a/Descent3/AImain.cpp
++++ b/Descent3/AImain.cpp
+@@ -5164,6 +5164,7 @@ void ai_fire(object *obj) {
+     return;
+   }
+ 
++  GetPolymodelPointer(obj->rtype.pobj_info.model_num); // from here on its turrets are needed
+   for (i = 0; i < pm->num_wbs; i++) {
+     vector target_dir[3];
+     float dot[3];
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index 36b0878..6f05007 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -1775,7 +1775,7 @@ int ReadObject(CFILE *ifile, object *objp, int handle, int fileversion) {
+ 
+   if (lmdata) // lightmap data follows
+   {
+-    poly_model *pm = &Poly_models[objp->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(objp->rtype.pobj_info.model_num);
+     int num_models, num_faces, num_verts;
+     int i, t, k;
+     int model_changed = 0, clear_lightmaps = 0;
+@@ -3900,6 +3900,7 @@ int LoadLevel(char *filename, void (*cb_fn)(const char *, int, int)) {
+           }
+ 
+           ReadObject(ifile, &Objects[objnum], handle, version);
++          ModelStoreTrim();
+ 
+           // Link the object into the mine
+           roomnum = Objects[objnum].roomnum;
+diff --git a/Descent3/ObjInit.cpp b/Descent3/ObjInit.cpp
+index 5cbb1e8..07c3e69 100644
+--- a/Descent3/ObjInit.cpp
++++ b/Descent3/ObjInit.cpp
+@@ -679,7 +679,7 @@ int ObjInitPlayer(object *objp) {
+   }
+   // Set up render info
+   ObjSetRenderPolyobj(objp, ship->model_handle, ship->dying_model_handle);
+-  ASSERT(Poly_models[ship->model_handle].n_attach >= 3);
++  ASSERT(GetPolymodelPointer(ship->model_handle)->n_attach >= 3);
+   objp->lighting_render_type = LRT_GOURAUD;
+   objp->lm_object.used = 0;
+   // Page in those models
+@@ -811,7 +811,7 @@ int ObjInitGeneric(object *objp, bool reinit) {
+   } else
+     SetObjectControlType(objp, CT_NONE);
+   if (objp->control_type == CT_AI) {
+-    poly_model *pm = &Poly_models[objp->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(objp->rtype.pobj_info.model_num);
+     int num_wbs = pm->num_wbs;
+ 
+     // On a fresh init, SetObjectControlType() has just sized dynamic_wb for this model. A reinitialized object
+diff --git a/Descent3/Player.cpp b/Descent3/Player.cpp
+index 4158757..43544ed 100644
+--- a/Descent3/Player.cpp
++++ b/Descent3/Player.cpp
+@@ -2177,6 +2177,7 @@ void StartPlayerDeath(int slot, float damage, bool melee, int fate) {
+   //	split ship into subobjects.   they should still be one object but now with several parts.
+   if (playerobj->rtype.pobj_info.dying_model_num != -1) {
+     playerobj->rtype.pobj_info.model_num = playerobj->rtype.pobj_info.dying_model_num;
++    ModelPin(playerobj->rtype.pobj_info.model_num); // the pointer is kept over frames
+     Death[slot].dying_model = GetPolymodelPointer(playerobj->rtype.pobj_info.model_num);
+     playerobj->rtype.pobj_info.subobj_flags = 0xffffffff;
+     //		playerobj->rtype.pobj_info.subobj_flags = ~(0xffffffff << (Death[slot].dying_model->n_models));
+@@ -2185,6 +2186,7 @@ void StartPlayerDeath(int slot, float damage, bool melee, int fate) {
+     if (Death[slot].fate == DEATH_BREAKUP)
+       Int3(); // Get Jason - a death was chosen that this ship doesn't support
+ 
++    ModelPin(playerobj->rtype.pobj_info.model_num); // the pointer is kept over frames
+     Death[slot].dying_model = GetPolymodelPointer(playerobj->rtype.pobj_info.model_num);
+     playerobj->rtype.pobj_info.subobj_flags = 0xffffffff;
+   }
+@@ -3182,23 +3184,23 @@ void PlayerShipBreakup(object *obj, float magnitude) {
+ void PlayerShipSpewPartSub(object *obj, bsp_info *submodel, float magnitude);
+ 
+ void PlayerShipSpewPart(object *obj, int subobjnum, float magnitude) {
+-  PlayerShipSpewPartSub(obj, &Poly_models[obj->rtype.pobj_info.model_num].submodel[subobjnum], magnitude);
++  PlayerShipSpewPartSub(obj, &GetPolymodelPointer(obj->rtype.pobj_info.model_num)->submodel[subobjnum], magnitude);
+ }
+ 
+ void PlayerShipSpewPartSub(object *obj, bsp_info *submodel, float magnitude) {
+   vector rand_vec;
+-  int subobjnum = submodel - Poly_models[obj->rtype.pobj_info.model_num].submodel;
++  int subobjnum = submodel - GetPolymodelPointer(obj->rtype.pobj_info.model_num)->submodel;
+   int i;
+   int visnum;
+ 
+-  ASSERT(subobjnum > -1 && subobjnum < Poly_models[obj->rtype.pobj_info.model_num].n_models);
++  ASSERT(subobjnum > -1 && subobjnum < GetPolymodelPointer(obj->rtype.pobj_info.model_num)->n_models);
+ 
+   //	first go through all children.
+   //	find child index, and use that index into the submodel array of the polymodel to pass a new submodel down
+   //	the chain.
+   i = 0;
+   while (i < submodel->num_children) {
+-    PlayerShipSpewPartSub(obj, &Poly_models[obj->rtype.pobj_info.model_num].submodel[submodel->children[i]], magnitude);
++    PlayerShipSpewPartSub(obj, &GetPolymodelPointer(obj->rtype.pobj_info.model_num)->submodel[submodel->children[i]], magnitude);
+     i++;
+   }
+ 
+diff --git a/Descent3/WeaponFire.cpp b/Descent3/WeaponFire.cpp
+index 45a5153..c457c34 100644
+--- a/Descent3/WeaponFire.cpp
++++ b/Descent3/WeaponFire.cpp
+@@ -1740,7 +1740,7 @@ bool WeaponCalcGun(vector *gun_point, vector *gun_normal, object *obj, int gun_n
+     return false;
+   }
+ 
+-  pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+   if (pm->n_guns == 0) {
+     LOG_WARNING.printf("WARNING: Object with no weapons is firing.", gun_num);
+@@ -1826,7 +1826,7 @@ int FireWeaponFromObject(object *obj, int weapon_num, int gun_num, bool f_force_
+     laser_dir = obj->orient.fvec;
+   } else {
+     // Find the initial position of the laser
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     //		vector *pnt = &pm->gun_slots[gun_num].pnt;
+     //		vector gun_point;
+     //		matrix m;
+@@ -2274,7 +2274,7 @@ void DoSprayEffect(object *obj, otype_wb_info *static_wb, uint8_t wb_index) {
+ 
+   ASSERT(!(obj->flags & OF_DYING));
+ 
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+   // Go through each gun point
+   for (cur_m_bit = 0; cur_m_bit < pm->poly_wb[0].num_gps; cur_m_bit++) {
+diff --git a/Descent3/attach.cpp b/Descent3/attach.cpp
+index db94dc0..05ea36d 100644
+--- a/Descent3/attach.cpp
++++ b/Descent3/attach.cpp
+@@ -153,7 +153,7 @@ static bool AttachPointPos(object *obj, int8_t ap, bool f_compute_pos, vector *a
+   int mn; // submodel number
+   float normalized_time[MAX_SUBOBJECTS];
+ 
+-  pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+   if (ap < 0 || ap >= pm->n_attach) {
+     LOG_WARNING.printf("WARNING: No ap %d on object %d.", ap, OBJNUM(obj));
+diff --git a/Descent3/bsp.cpp b/Descent3/bsp.cpp
+index e94ce39..ab11b14 100644
+--- a/Descent3/bsp.cpp
++++ b/Descent3/bsp.cpp
+@@ -105,7 +105,7 @@ int BSPGetMineChecksum() {
+       continue;
+ 
+     if (obj->lighting_render_type == LRT_LIGHTMAPS) {
+-      poly_model *po = &Poly_models[obj->rtype.pobj_info.model_num];
++      poly_model *po = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+       if (!po->new_style)
+         continue;
+ 
+@@ -855,7 +855,7 @@ void BuildBSPTree() {
+         continue;
+ 
+       if (obj->lighting_render_type == LRT_LIGHTMAPS) {
+-        poly_model *po = &Poly_models[obj->rtype.pobj_info.model_num];
++        poly_model *po = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+         if (!po->new_style)
+           continue;
+@@ -999,7 +999,7 @@ void BuildSingleBSPTree(int roomnum) {
+       continue;
+ 
+     if (obj->lighting_render_type == LRT_LIGHTMAPS) {
+-      poly_model *po = &Poly_models[obj->rtype.pobj_info.model_num];
++      poly_model *po = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+       if (!po->new_style)
+         continue;
+ 
+@@ -1133,7 +1133,7 @@ static inline int BSPPointInPolygon(vector *pos, bspnode *node) {
+     // Test to see if this point in inside the polygon
+     vector verts[MAX_VERTS_PER_FACE], *vertp[MAX_VERTS_PER_FACE];
+     vector norm;
+-    poly_model *po = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *po = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     bsp_info *sm = &po->submodel[node->node_subnum];
+ 
+     for (int i = 0; i < sm->faces[node->node_facenum].nverts; i++) {
+diff --git a/Descent3/cockpit.cpp b/Descent3/cockpit.cpp
+index beb18b4..e419641 100644
+--- a/Descent3/cockpit.cpp
++++ b/Descent3/cockpit.cpp
+@@ -591,9 +591,9 @@ float KeyframeAnimateCockpit() {
+ bsp_info *CockpitGetMonitorSubmodel(uint16_t monitor_flag) {
+   int i;
+   ASSERT(Cockpit_info.model_num > -1);
+-  for (i = 0; i < Poly_models[Cockpit_info.model_num].n_models; i++) {
+-    if (Poly_models[Cockpit_info.model_num].submodel[i].flags & monitor_flag)
+-      return &Poly_models[Cockpit_info.model_num].submodel[i];
++  for (i = 0; i < GetPolymodelPointer(Cockpit_info.model_num)->n_models; i++) {
++    if (GetPolymodelPointer(Cockpit_info.model_num)->submodel[i].flags & monitor_flag)
++      return &GetPolymodelPointer(Cockpit_info.model_num)->submodel[i];
+   }
+   return nullptr;
+ }
+@@ -601,7 +601,7 @@ bsp_info *CockpitGetMonitorSubmodel(uint16_t monitor_flag) {
+ poly_model *CockpitGetPolyModel() {
+   ASSERT(Cockpit_info.model_num > -1);
+ 
+-  return &Poly_models[Cockpit_info.model_num];
++  return GetPolymodelPointer(Cockpit_info.model_num);
+ }
+ // Tell whether the cockpit is animating
+ int CockpitState() { return Cockpit_info.state; }
+diff --git a/Descent3/demofile.cpp b/Descent3/demofile.cpp
+index 1b982be..5637bec 100644
+--- a/Descent3/demofile.cpp
++++ b/Descent3/demofile.cpp
+@@ -927,7 +927,7 @@ void DemoReadObj() {
+     obj->mtype.phys_info.velocity = vector{};
+     obj->mtype.phys_info.rotvel = vector{};
+     ObjSetPos(obj, &pos, roomnum, &orient, true);
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     if ((!(obj->flags & OF_ATTACHED)) && (pm->n_attach))
+       AttachUpdateSubObjects(obj);
+   }
+diff --git a/Descent3/doorway.cpp b/Descent3/doorway.cpp
+index 2dd2425..02f4280 100644
+--- a/Descent3/doorway.cpp
++++ b/Descent3/doorway.cpp
+@@ -413,7 +413,7 @@ void DoorwayUpdateAnimation(room *rp) {
+     return;
+ 
+   doornum = objp->id;
+-  pm = &Poly_models[GetDoorImage(doornum)];
++  pm = GetPolymodelPointer(GetDoorImage(doornum));
+ 
+   norm = DoorwayPosition(rp);
+ 
+diff --git a/Descent3/fireball.cpp b/Descent3/fireball.cpp
+index 54b2466..ef8297f 100644
+--- a/Descent3/fireball.cpp
++++ b/Descent3/fireball.cpp
+@@ -929,7 +929,7 @@ object *CreateSubobjectDebrisDirected(object *parent, int subobj_num, vector *di
+     obj->mtype.phys_info.velocity.z() = (scalar)-100000.0f;
+   obj->mtype.phys_info.rotvel = parent->mtype.phys_info.rotvel;
+   vm_MakeZero(&obj->mtype.phys_info.rotthrust);
+-  obj->size = Poly_models[obj->rtype.pobj_info.model_num].submodel[subobj_num].rad * 0.5;
++  obj->size = GetPolymodelPointer(obj->rtype.pobj_info.model_num)->submodel[subobj_num].rad * 0.5;
+   obj->mtype.phys_info.mass = 40.0;
+   obj->mtype.phys_info.drag = .001f;
+ 
+@@ -1031,7 +1031,7 @@ void BreakApartModel(object *obj, float explosion_mag, int death_flags) {
+     for (i = 1; i < pm->n_models; i++)
+       CreateSubobjectDebris(obj, i, explosion_mag, death_flags);
+     // Change size for collision purposes
+-    obj->size = Poly_models[obj->rtype.pobj_info.model_num].submodel[0].rad;
++    obj->size = GetPolymodelPointer(obj->rtype.pobj_info.model_num)->submodel[0].rad;
+   }
+ }
+ // Splinter stuff
+@@ -1046,7 +1046,7 @@ void CreateSplintersFromBody(object *obj, float explosion_mag, float lifetime) {
+   matrix m;
+   m = obj->orient;
+   vm_TransposeMatrix(&m);
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   // If submodel 0 not renderable, bail
+   if (IsNonRenderableSubmodel(pm, 0))
+     return;
+@@ -1252,7 +1252,7 @@ void DoDebrisFrame(object *obj) {
+ // Create electrical bolts on an object
+ void CreateElectricalBolts(object *objp, int num_bolts) {
+   for (int i = 0; i < num_bolts; i++) {
+-    poly_model *pm = &Poly_models[objp->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(objp->rtype.pobj_info.model_num);
+     int subnum = ps_rand() % pm->n_models;
+     bsp_info *sm = &pm->submodel[subnum];
+     if (sm->nverts > 0) {
+@@ -1474,10 +1474,10 @@ void DoDyingFrame(object *objp) {
+         return;
+       objp->ctype.dying_info.last_fireball_time = Gametime;
+       vector dest;
+-      poly_model *pm = &Poly_models[objp->rtype.pobj_info.model_num];
++      poly_model *pm = GetPolymodelPointer(objp->rtype.pobj_info.model_num);
+       bsp_info *sm = &pm->submodel[0];
+       int vertnum = ps_rand() % sm->nverts;
+-      GetPolyModelPointInWorld(&dest, &Poly_models[objp->rtype.pobj_info.model_num], &objp->pos, &objp->orient, 0,
++      GetPolyModelPointInWorld(&dest, GetPolymodelPointer(objp->rtype.pobj_info.model_num), &objp->pos, &objp->orient, 0,
+                                &sm->verts[vertnum]);
+       int visnum = CreateFireball(&dest, GetRandomSmallExplosion(), objp->roomnum, VISUAL_FIREBALL);
+       if (visnum >= 0) // DAJ this pervents a -1 array index
+diff --git a/Descent3/gamesave.cpp b/Descent3/gamesave.cpp
+index 7f95059..26b3686 100644
+--- a/Descent3/gamesave.cpp
++++ b/Descent3/gamesave.cpp
+@@ -1055,7 +1055,7 @@ void SGSObjects(CFILE *fp) {
+ 
+   for (i = 0; i <= Highest_object_index; i++) {
+     object *op = &Objects[i];
+-    poly_model *pm = &Poly_models[op->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(op->rtype.pobj_info.model_num);
+ 
+     gs_WriteInt(fp, 0xBADB0B);
+     // we don't save deleted objects or room objects since they're reconstructed on loadlevel
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 2128f00..542fc29 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1215,6 +1215,7 @@ bool GameSequencer() {
+         scout_game_frame(GameFrame);
+         bm_StoreFrame();
+         lm_StoreFrame();
++        ModelStoreTrim();
+         World_point_buffer.reset();
+       }
+       break;
+@@ -2215,7 +2216,7 @@ void PageInDoor(int id) {
+   PageInPolymodel(doorpointer->model_handle);
+   Models_to_free[doorpointer->model_handle] = 1;
+ 
+-  poly_model *pm = &Poly_models[doorpointer->model_handle];
++  poly_model *pm = GetPolymodelPointer(doorpointer->model_handle);
+   for (int t = 0; t < pm->n_textures; t++)
+     PageInLevelTexture(pm->textures[t]);
+ 
+@@ -2237,7 +2238,7 @@ void PageInWeapon(int id) {
+     PageInPolymodel(weaponpointer->fire_image_handle);
+     Models_to_free[weaponpointer->fire_image_handle] = 1;
+ 
+-    poly_model *pm = &Poly_models[weaponpointer->fire_image_handle];
++    poly_model *pm = GetPolymodelPointer(weaponpointer->fire_image_handle);
+     for (int t = 0; t < pm->n_textures; t++)
+       PageInLevelTexture(pm->textures[t]);
+   }
+@@ -2301,7 +2302,7 @@ void PageInShip(int id) {
+   PageInPolymodel(shippointer->model_handle);
+   Models_to_free[shippointer->model_handle] = 1;
+ 
+-  poly_model *pm = &Poly_models[shippointer->model_handle];
++  poly_model *pm = GetPolymodelPointer(shippointer->model_handle);
+ 
+   for (t = 0; t < pm->n_textures; t++) {
+     PageInLevelTexture(pm->textures[t]);
+@@ -2319,7 +2320,7 @@ void PageInShip(int id) {
+     PageInPolymodel(shippointer->med_render_handle);
+     Models_to_free[shippointer->med_render_handle] = 1;
+ 
+-    pm = &Poly_models[shippointer->med_render_handle];
++    pm = GetPolymodelPointer(shippointer->med_render_handle);
+     for (t = 0; t < pm->n_textures; t++)
+       PageInLevelTexture(pm->textures[t]);
+   }
+@@ -2328,7 +2329,7 @@ void PageInShip(int id) {
+     PageInPolymodel(shippointer->lo_render_handle);
+     Models_to_free[shippointer->lo_render_handle] = 1;
+ 
+-    pm = &Poly_models[shippointer->lo_render_handle];
++    pm = GetPolymodelPointer(shippointer->lo_render_handle);
+     for (t = 0; t < pm->n_textures; t++)
+       PageInLevelTexture(pm->textures[t]);
+   }
+@@ -2337,7 +2338,7 @@ void PageInShip(int id) {
+     PageInPolymodel(shippointer->dying_model_handle);
+     Models_to_free[shippointer->dying_model_handle] = 1;
+ 
+-    pm = &Poly_models[shippointer->dying_model_handle];
++    pm = GetPolymodelPointer(shippointer->dying_model_handle);
+     for (t = 0; t < pm->n_textures; t++)
+       PageInLevelTexture(pm->textures[t]);
+   }
+@@ -2392,7 +2393,7 @@ void PageInGeneric(int id) {
+   PageInPolymodel(objinfopointer->render_handle);
+   Models_to_free[objinfopointer->render_handle] = 1;
+ 
+-  poly_model *pm = &Poly_models[objinfopointer->render_handle];
++  poly_model *pm = GetPolymodelPointer(objinfopointer->render_handle);
+ 
+   for (t = 0; t < pm->n_textures; t++) {
+     PageInLevelTexture(pm->textures[t]);
+@@ -2408,7 +2409,7 @@ void PageInGeneric(int id) {
+     PageInPolymodel(objinfopointer->med_render_handle);
+     Models_to_free[objinfopointer->med_render_handle] = 1;
+ 
+-    pm = &Poly_models[objinfopointer->med_render_handle];
++    pm = GetPolymodelPointer(objinfopointer->med_render_handle);
+     for (t = 0; t < pm->n_textures; t++)
+       PageInLevelTexture(pm->textures[t]);
+   }
+@@ -2417,7 +2418,7 @@ void PageInGeneric(int id) {
+     PageInPolymodel(objinfopointer->lo_render_handle);
+     Models_to_free[objinfopointer->lo_render_handle] = 1;
+ 
+-    pm = &Poly_models[objinfopointer->lo_render_handle];
++    pm = GetPolymodelPointer(objinfopointer->lo_render_handle);
+     for (t = 0; t < pm->n_textures; t++)
+       PageInLevelTexture(pm->textures[t]);
+   }
+@@ -2569,6 +2570,7 @@ void PageInAllData() {
+       LoadLevelProgress(LOAD_PROGRESS_PAGING_DATA, PAGED_IN_CALC);
+     object *obj = &Objects[i];
+     if (obj->type == OBJ_POWERUP || obj->type == OBJ_ROBOT || obj->type == OBJ_CLUTTER || obj->type == OBJ_BUILDING) {
++      ModelStoreTrim();
+       PageInGeneric(obj->id);
+       continue;
+     }
+diff --git a/Descent3/hud.cpp b/Descent3/hud.cpp
+index 9b8a7b9..da3282f 100644
+--- a/Descent3/hud.cpp
++++ b/Descent3/hud.cpp
+@@ -1874,7 +1874,7 @@ void ResetReticle() {
+   if (!pobj || (pobj->type != OBJ_PLAYER && pobj->type != OBJ_GHOST && pobj->type != OBJ_OBSERVER))
+     return;
+ 
+-  poly_model *pm = &Poly_models[Objects[player->objnum].rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(Objects[player->objnum].rtype.pobj_info.model_num);
+   otype_wb_info *prim_wb = &Ships[player->ship_index].static_wb[player->weapon[PW_PRIMARY].index];
+   otype_wb_info *sec_wb = &Ships[player->ship_index].static_wb[player->weapon[PW_SECONDARY].index];
+   dynamic_wb_info *prim_dyn_wb = &pobj->dynamic_wb[player->weapon[PW_PRIMARY].index];
+@@ -1917,7 +1917,7 @@ void ResetReticle() {
+ 
+ //	creates the reticle display bitmap mask to be used by the reticle renderer.
+ static inline uint16_t reticle_mask(object *pobj, otype_wb_info *static_wb, int wb_index) {
+-  poly_model *pm = &Poly_models[pobj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(pobj->rtype.pobj_info.model_num);
+   dynamic_wb_info *dyn_wb = &pobj->dynamic_wb[wb_index];
+   unsigned mask = 0;
+   int i;
+diff --git a/Descent3/init.cpp b/Descent3/init.cpp
+index 80b694c..91c5b0a 100644
+--- a/Descent3/init.cpp
++++ b/Descent3/init.cpp
+@@ -927,6 +927,9 @@
+ #include "hlsoundlib.h"
+ #include "manage.h"
+ #include "bitmap.h"
++#include "lightmap.h"
++extern int Sound_store_limit; // sdlsound.cpp
++
+ #include "ddio.h"
+ #include "render.h"
+ #include "descent.h"
+@@ -1076,6 +1079,12 @@ void PreInitD3Systems() {
+   }
+   if (int arg = FindArg("-texstore")) // limit of the bitmap store in kB, -1: none
+     Bitmap_store_limit = atoi(GetArg(arg + 1)) < 0 ? -1 : atoi(GetArg(arg + 1)) * 1000;
++  if (int arg = FindArg("-modelstore"))
++    Model_store_limit = atoi(GetArg(arg + 1)) < 0 ? -1 : atoi(GetArg(arg + 1)) * 1000;
++  if (int arg = FindArg("-lmstore"))
++    Lightmap_store_limit = atoi(GetArg(arg + 1)) < 0 ? -1 : atoi(GetArg(arg + 1)) * 1000;
++  if (int arg = FindArg("-soundstore"))
++    Sound_store_limit = atoi(GetArg(arg + 1)) < 0 ? -1 : atoi(GetArg(arg + 1)) * 1000;
+   if (FindArg("-fulltex")) // textures as in the files, not half as wide and high
+     Bitmap_store_half = false;
+   // For the client and the server, this turns off the bitmap exchange system.
+diff --git a/Descent3/lighting.cpp b/Descent3/lighting.cpp
+index 2ceebec..f9ccaea 100644
+--- a/Descent3/lighting.cpp
++++ b/Descent3/lighting.cpp
+@@ -1022,7 +1022,7 @@ void ApplyLightingToObjects(vector *pos, int roomnum, float light_dist, float re
+     }
+ 
+     int model_num = obj->rtype.pobj_info.model_num;
+-    poly_model *pm = &Poly_models[model_num];
++    poly_model *pm = GetPolymodelPointer(model_num);
+ 
+     // Set our light position
+     Light_position = *pos;
+diff --git a/Descent3/loadstate.cpp b/Descent3/loadstate.cpp
+index d0ac765..17f969e 100644
+--- a/Descent3/loadstate.cpp
++++ b/Descent3/loadstate.cpp
+@@ -937,6 +937,7 @@ int LGSObjects(CFILE *fp, int version) {
+   Osiris_EnableEvents(OEM_OBJECTS | OEM_TRIGGERS | OEM_LEVELS);
+   for (i = 0; i <= highest_index; i++) {
+     object *op;
++    ModelStoreTrim();
+     weapon *wpn;
+     ship *shp;
+     object_info *obji;
+@@ -1234,7 +1235,7 @@ int LGSObjects(CFILE *fp, int version) {
+       // the paging mess.  must update size of object accordingly.
+       sindex = (int16_t)op->rtype.pobj_info.model_num;
+       new_model = (sindex > -1) ? gs_Xlates->model_handles[sindex] : -1;
+-      if ((new_model != op->rtype.pobj_info.model_num) || (Poly_models[new_model].flags & PMF_NOT_RESIDENT)) {
++      if ((new_model != op->rtype.pobj_info.model_num) || ((Poly_models[new_model].flags & PMF_NOT_RESIDENT) && !ModelDropped(new_model))) {
+         switch (type) {
+         case OBJ_DOOR:
+           PageInPolymodel(new_model);
+@@ -1281,7 +1282,7 @@ int LGSObjects(CFILE *fp, int version) {
+       op->rtype.pobj_info.tmap_override = (index > -1) ? gs_Xlates->tex_handles[index] : -1;
+ 
+       memset(&op->rtype.pobj_info.multi_turret_info, 0, sizeof(multi_turret));
+-      poly_model *pm = &Poly_models[op->rtype.pobj_info.model_num];
++      poly_model *pm = GetPolymodelPointer(op->rtype.pobj_info.model_num);
+ 
+       if (pm->n_attach) {
+         LOG_DEBUG.printf("*Object %d has %d attach points.", i, pm->n_attach);
+diff --git a/Descent3/multi_server.cpp b/Descent3/multi_server.cpp
+index 3742f5e..7908e09 100644
+--- a/Descent3/multi_server.cpp
++++ b/Descent3/multi_server.cpp
+@@ -1722,7 +1722,7 @@ void MultiSendWorldStates(int slot) {
+     if (obj->attach_children != nullptr) {
+       cur_count = 0;
+ 
+-      poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++      poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+       MultiAddByte(WS_OBJECT_ATTACH, cur_data, &cur_count);
+       MultiAddUshort(i, cur_data, &cur_count);
+ 
+diff --git a/Descent3/object.cpp b/Descent3/object.cpp
+index bfef3f2..59780c3 100644
+--- a/Descent3/object.cpp
++++ b/Descent3/object.cpp
+@@ -3252,7 +3252,7 @@ object *ObjGet(int handle) {
+ }
+ 
+ void GetObjectPointInWorld(vector *dest, object *obj, int subnum, int vertnum) {
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   bsp_info *sm = &pm->submodel[subnum];
+   float normalized_time[MAX_SUBOBJECTS];
+   int i;
+@@ -3346,7 +3346,7 @@ void SetObjectControlType(object *obj, int control_type) {
+   ASSERT(OBJNUM(obj) >= 0 && OBJNUM(obj) < MAX_OBJECTS);
+ 
+   if ((control_type == CT_AI) && (obj->ai_info == nullptr)) {
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     polyobj_info *p_info = &obj->rtype.pobj_info;
+     int num_wbs = pm->num_wbs;
+     int count = 0;
+@@ -3373,7 +3373,7 @@ void SetObjectControlType(object *obj, int control_type) {
+   obj->control_type = control_type;
+ 
+   if (obj->control_type == CT_AI || obj->type == OBJ_PLAYER) {
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     int num_wbs = pm->num_wbs;
+ 
+     if (obj->dynamic_wb == nullptr) {
+@@ -3403,7 +3403,7 @@ void ObjSetAnimUpdate(uint16_t objnum, custom_anim *multi_anim_info) {
+ 
+ void ObjGetTurretUpdate(uint16_t objnum, multi_turret *multi_turret_info) {
+   object *obj = &Objects[objnum];
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   polyobj_info *p_info = &obj->rtype.pobj_info;
+ 
+   if ((objnum >= 0) && (obj->type != OBJ_NONE) && (obj->type != OBJ_WEAPON) && (obj->flags & OF_POLYGON_OBJECT) &&
+diff --git a/Descent3/object_lighting.cpp b/Descent3/object_lighting.cpp
+index c253af7..e5bdf54 100644
+--- a/Descent3/object_lighting.cpp
++++ b/Descent3/object_lighting.cpp
+@@ -148,7 +148,7 @@ void FindPlayerThrusterColor(int slot, float *r, float *g, float *b) {
+   if (obj->render_type != RT_POLYOBJ)
+     return;
+ 
+-  poly_model *pm = &Poly_models[model_num];
++  poly_model *pm = GetPolymodelPointer(model_num);
+ 
+   for (int i = 0; i < pm->n_models; i++) {
+     if (pm->submodel[i].flags & SOF_GLOW) {
+@@ -464,7 +464,7 @@ void ClearObjectLightmaps(object *obj) {
+ 
+   if (obj->lm_object.used == 1) {
+     obj->lm_object.used = 0;
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     ASSERT(pm->n_models < MAX_SUBOBJECTS);
+ 
+     for (Mnum = 0; Mnum < pm->n_models; Mnum++) {
+@@ -520,7 +520,7 @@ void SetupObjectLightmapMemory(object *obj) {
+   ASSERT(obj->lm_object.used == 0);
+   obj->lm_object.used = 1;
+ 
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   ASSERT(pm->new_style);
+ 
+   obj->lm_object.num_models = pm->n_models;
+diff --git a/Descent3/osiris_predefs.cpp b/Descent3/osiris_predefs.cpp
+index 69bb76a..171f620 100644
+--- a/Descent3/osiris_predefs.cpp
++++ b/Descent3/osiris_predefs.cpp
+@@ -2137,7 +2137,7 @@ int osipf_GetNumAttachSlots(int objhandle) {
+   object *parent = ObjGet(objhandle);
+ 
+   if ((parent) && (parent->flags & OF_POLYGON_OBJECT)) {
+-    poly_model *parent_pm = &Poly_models[parent->rtype.pobj_info.model_num];
++    poly_model *parent_pm = GetPolymodelPointer(parent->rtype.pobj_info.model_num);
+     return (parent_pm->n_attach);
+   }
+ 
+@@ -2149,7 +2149,7 @@ int osipf_GetAttachChildHandle(int objhandle, char attachpoint) {
+   int8_t parent_ap = attachpoint;
+ 
+   if ((parent) && (parent->flags & OF_POLYGON_OBJECT)) {
+-    poly_model *parent_pm = &Poly_models[parent->rtype.pobj_info.model_num];
++    poly_model *parent_pm = GetPolymodelPointer(parent->rtype.pobj_info.model_num);
+     if (parent_ap >= 0 && parent_ap < parent_pm->n_attach) {
+       return (parent->attach_children[parent_ap]);
+     }
+@@ -2649,7 +2649,7 @@ void osipf_ObjWBValue(int obj_handle, int8_t wb_index, char op, char vtype, void
+ 
+   dynamic_wb_info *p_dwb = &objp->dynamic_wb[wb_index];
+   otype_wb_info *static_wb;
+-  poly_model *pm = &Poly_models[objp->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(objp->rtype.pobj_info.model_num);
+ 
+   if (objp->type == OBJ_PLAYER || objp->type == OBJ_OBSERVER) {
+     ship *ship = &Ships[Players[objp->id].ship_index];
+diff --git a/Descent3/renderobject.cpp b/Descent3/renderobject.cpp
+index ed63801..b63a395 100644
+--- a/Descent3/renderobject.cpp
++++ b/Descent3/renderobject.cpp
+@@ -659,7 +659,7 @@ void DrawVirusLightning(object *obj);
+ // Actually, only draws those either in front or in back of the object, based on front_flag
+ void DrawObjectSelectionBrackets(object *obj, bool front_flag) {
+   vector viewvec;
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   float line_len;
+   // Get vector from object to viewer
+   g3_GetViewPosition(&viewvec);
+@@ -2231,7 +2231,7 @@ void DrawSparkyDamageLightning(object *obj) {
+     if (shield_modulo < 1)
+       shield_modulo = 1;
+     if ((ps_rand() % shield_modulo) == 0) {
+-      poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++      poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+       if (pm->n_models == 0)
+         return;
+       int subnum = ps_rand() % pm->n_models;
+@@ -2275,7 +2275,7 @@ void DrawVirusLightning(object *obj) {
+   if (shield_modulo < 1)
+     shield_modulo = 1;
+   if ((ps_rand() % shield_modulo) == 0) {
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     if (pm->n_models == 0)
+       return;
+     int subnum = ps_rand() % pm->n_models;
+diff --git a/Descent3/robotfire.cpp b/Descent3/robotfire.cpp
+index 770aed0..278778e 100644
+--- a/Descent3/robotfire.cpp
++++ b/Descent3/robotfire.cpp
+@@ -128,7 +128,7 @@ bool WBIsBatteryReady(object *obj, otype_wb_info *static_wb, int wb_index) {
+ void WBFireBattery(object *obj, otype_wb_info *static_wb, int poly_wb_index, int dynamic_wb_index,
+                    float damage_scalar) {
+   int cur_m_bit;
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   vector ave_pos;
+   int num_fired = 0;
+   vm_MakeZero(&ave_pos);
+@@ -309,7 +309,7 @@ void WBFireBattery(object *obj, otype_wb_info *static_wb, int wb_index) {
+ 
+ void WBClearInfo(object *obj) {
+   int i, j;
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   int num_wbs = pm->num_wbs;
+ 
+   if (obj->type == OBJ_PLAYER)
+@@ -375,7 +375,7 @@ void WBClearInfo(otype_wb_info static_wb[]) {
+ 
+ // If the wb_index is negative, all wbs are enabled/disabled
+ void WBEnable(object *obj, int wb_index, bool f_enable) {
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   int i;
+ 
+   if (wb_index < 0) {
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index b831a4c..07dd22c 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -8,6 +8,7 @@
+ #include <cstdlib>
+ #include <string>
+ #include <vector>
++extern int Num_vis_effects;
+ 
+ #include "bitmap.h"
+ #include "lightmap.h"
+@@ -248,9 +249,10 @@ void scout_tour_step(long game_frame) {
+       fprintf(f, "N level %d bitmaps %d of %d textures %d of %d models %d of %d types %d of %d files %d of %d\n", stat_level, bms,
+               MAX_BITMAPS, texs, MAX_TEXTURES, pms, MAX_POLY_MODELS, ids, MAX_OBJECT_IDS, files, MAX_GAMEFILES);
+     }
+-    static int pageins, pagein_bytes, lm_pageins;
+-    fprintf(f, "B %ld store %d pageins %d bytes %d lightmaps %d pageins %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
+-            Bitmap_store_pagein_bytes - pagein_bytes, Lightmap_store_bytes, Lightmap_store_pageins - lm_pageins);
++    static int pageins, pagein_bytes, lm_pageins, pm_pageins;
++    fprintf(f, "B %ld store %d pageins %d bytes %d lightmaps %d pageins %d models %d pageins %d vis %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
++            Bitmap_store_pagein_bytes - pagein_bytes, Lightmap_store_bytes, Lightmap_store_pageins - lm_pageins, Model_store_bytes, Model_store_pageins - pm_pageins, Num_vis_effects);
++    pm_pageins = Model_store_pageins;
+     lm_pageins = Lightmap_store_pageins;
+     pageins = Bitmap_store_pageins;
+     pagein_bytes = Bitmap_store_pagein_bytes;
+diff --git a/Descent3/spew.cpp b/Descent3/spew.cpp
+index 26bc695..142adff 100644
+--- a/Descent3/spew.cpp
++++ b/Descent3/spew.cpp
+@@ -188,7 +188,7 @@ int SpewCreate(spewinfo *spew) {
+     if (!obj)
+       return -1;
+ 
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+     if (spew->gp.gunpoint < 0 || spew->gp.gunpoint >= pm->n_guns)
+       return -1;
+   }
+@@ -453,7 +453,7 @@ bool SpewObjectNeedsEveryFrameUpdate(object *obj, int gun_num) {
+     return false;
+   }
+ 
+-  pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+   if (pm->n_guns == 0) {
+     return false;
+diff --git a/Descent3/splinter.cpp b/Descent3/splinter.cpp
+index b5029a2..fcc4394 100644
+--- a/Descent3/splinter.cpp
++++ b/Descent3/splinter.cpp
+@@ -32,7 +32,7 @@
+ void DrawSplinterObject(object *obj) {
+   ASSERT(obj->type == OBJ_SPLINTER);
+   int i;
+-  poly_model *pm = &Poly_models[obj->id];
++  poly_model *pm = GetPolymodelPointer(obj->id);
+   bsp_info *sm = &pm->submodel[obj->ctype.splinter_info.subobj_num];
+   int facenum = obj->ctype.splinter_info.facenum;
+   vector world_verts[MAX_VERTS_PER_SPLINTER];
+diff --git a/Descent3/viseffect.cpp b/Descent3/viseffect.cpp
+index 589a11f..76d757e 100644
+--- a/Descent3/viseffect.cpp
++++ b/Descent3/viseffect.cpp
+@@ -2089,7 +2089,7 @@ void VisEffectMoveOne(vis_effect *vis) {
+ 
+         if (obj->lowest_attached_vis == -1) {
+           obj->lowest_attached_vis = vis - VisEffects;
+-          poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++          poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+           int i;
+ 
+@@ -2179,7 +2179,7 @@ void AttachRandomVisEffectsToObject (int num,int handle,object *obj)
+ {
+         int i;
+         vector zero_pos={0,0,0};
+-        poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++        poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+ 
+ 
+@@ -2233,7 +2233,7 @@ void AttachRandomNapalmEffectsToObject(object *obj) {
+ 
+     for (int i = 0; i < num; i++) {
+       vector dest;
+-      poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++      poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+       if (pm->n_models == 0)
+         return;
+@@ -2250,7 +2250,7 @@ void AttachRandomNapalmEffectsToObject(object *obj) {
+ 
+       int vertnum = ps_rand() % sm->nverts;
+ 
+-      GetPolyModelPointInWorld(&dest, &Poly_models[obj->rtype.pobj_info.model_num], &obj->pos, &obj->orient, subnum,
++      GetPolyModelPointInWorld(&dest, GetPolymodelPointer(obj->rtype.pobj_info.model_num), &obj->pos, &obj->orient, subnum,
+                                &sm->verts[vertnum]);
+       int visnum = VisEffectCreate(VIS_FIREBALL, GetRandomSmallExplosion(), obj->roomnum, &dest);
+       if (visnum == -1)
+diff --git a/Descent3/weapon.cpp b/Descent3/weapon.cpp
+index c9a6305..5853246 100644
+--- a/Descent3/weapon.cpp
++++ b/Descent3/weapon.cpp
+@@ -1416,7 +1416,7 @@ weapon *GetWeaponFromIndex(int player, int index) {
+   ship *ship = &Ships[Players[player].ship_index];
+   otype_wb_info *wb = &ship->static_wb[index];
+   object *pobj = &Objects[Players[player].objnum];
+-  poly_model *pm = &Poly_models[pobj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(pobj->rtype.pobj_info.model_num);
+   dynamic_wb_info *dyn_wb = &pobj->dynamic_wb[index];
+   int cur_m_bit;
+ 
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index 71e855e..62a06b1 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -740,10 +740,30 @@ int AllocPolyModel() {
+   return -1;
+ }
+ 
++int Model_store_limit = 1000000; // bytes, -1: no limit
++int Model_store_bytes = 0, Model_store_pageins = 0;
++static uint32_t Model_last_use[MAX_POLY_MODELS], Model_bytes[MAX_POLY_MODELS], Model_clock;
++static uint8_t Model_pinned[MAX_POLY_MODELS], Model_dropped[MAX_POLY_MODELS];
++
+ // Frees all the polymodel data, but doesn't free the actual polymodel itself
+-void FreePolymodelData(int i) {
++static void FreePolymodelSlots(int i) {
++  mem_free(Poly_models[i].gun_slots);
++  Poly_models[i].gun_slots = nullptr;
++  mem_free(Poly_models[i].poly_wb);
++  Poly_models[i].poly_wb = nullptr;
++  mem_free(Poly_models[i].attach_slots);
++  Poly_models[i].attach_slots = nullptr;
++  mem_free(Poly_models[i].ground_slots);
++  Poly_models[i].ground_slots = nullptr;
++}
++
++// keep_slots: the lists of guns, weapon batteries and attach points stay, so the AI can ask for them every frame
++static void FreePolymodelParts(int i, bool keep_slots) {
+   int t;
+ 
++  Model_store_bytes -= Model_bytes[i];
++  Model_bytes[i] = 0;
++
+   for (t = 0; t < Poly_models[i].n_models; t++) {
+     if (Poly_models[i].submodel) {
+       if (Poly_models[i].submodel[t].keyframe_axis) {
+@@ -829,23 +849,8 @@ void FreePolymodelData(int i) {
+     mem_free(Poly_models[i].model_data);
+     Poly_models[i].model_data = nullptr;
+   }
+-  if (Poly_models[i].gun_slots) {
+-    mem_free(Poly_models[i].gun_slots);
+-    Poly_models[i].gun_slots = nullptr;
+-  }
+-  if (Poly_models[i].poly_wb) {
+-    mem_free(Poly_models[i].poly_wb);
+-    Poly_models[i].poly_wb = nullptr;
+-  }
+-  if (Poly_models[i].attach_slots) {
+-    mem_free(Poly_models[i].attach_slots);
+-    Poly_models[i].attach_slots = nullptr;
+-  }
+-
+-  if (Poly_models[i].ground_slots) {
+-    mem_free(Poly_models[i].ground_slots);
+-    Poly_models[i].ground_slots = nullptr;
+-  }
++  if (!keep_slots)
++    FreePolymodelSlots(i);
+   if (Poly_models[i].submodel) {
+     mem_free(Poly_models[i].submodel);
+     Poly_models[i].submodel = nullptr;
+@@ -855,6 +860,11 @@ void FreePolymodelData(int i) {
+   Poly_models[i].n_models = 0;
+ }
+ 
++void FreePolymodelData(int i) {
++  FreePolymodelParts(i, false);
++  Model_dropped[i] = 0;
++}
++
+ // Frees polymodel located in index of Poly_models array
+ void FreePolyModel(int i) {
+   ASSERT(Poly_models[i].used > 0);
+@@ -2093,8 +2103,10 @@ int LoadPolyModel(const std::filesystem::path &filename, int pageable) {
+   strcpy(Poly_models[polynum].name, PATH_TO_CSTR(name));
+ 
+   int ret = 0;
+-  if (!pageable)
++  if (!pageable) {
+     ret = ReadNewModelFile(polynum, infile);
++    ModelPin(polynum);
++  }
+   else
+     ret = 1;
+ 
+@@ -2109,6 +2121,19 @@ int LoadPolyModel(const std::filesystem::path &filename, int pageable) {
+   return -1; // damn, didn't load
+ }
+ 
++static uint32_t ModelBytes(const poly_model *pm) {
++  uint32_t n = pm->n_models * sizeof(bsp_info);
++  for (int i = 0; i < pm->n_models; i++) {
++    const bsp_info &sm = pm->submodel[i];
++    n += sm.nverts * (sizeof(vector) + sizeof(model_normal) + (sm.alpha ? sizeof(float) : 0));
++    for (int f = 0; f < sm.num_faces; f++)
++      n += sizeof(polyface) + sm.faces[f].nverts * (sizeof(int16_t) + 2 * sizeof(model_uv));
++    n += sm.num_key_angles * (sizeof(key_matrix) + 4) + sm.num_key_pos * (sizeof(vector) + 4);
++    n += (sm.rot_track_max - sm.rot_track_min + sm.pos_track_max - sm.pos_track_min) * 2;
++  }
++  return n;
++}
++
+ // Pages in a polymodel if it is not already in memory
+ void PageInPolymodel(int polynum, int type, float *size_ptr) {
+   if (!(Poly_models[polynum].flags & PMF_NOT_RESIDENT)) {
+@@ -2149,10 +2174,14 @@ void PageInPolymodel(int polynum, int type, float *size_ptr) {
+ 
+   //	ASSERT(infile);
+ 
++  FreePolymodelSlots(polynum); // kept by ModelStoreTrim()
+   int ret = ReadNewModelFile(polynum, infile);
+ 
+   cfclose(infile);
+   ASSERT(ret > 0);
++  Model_store_bytes += Model_bytes[polynum] = ModelBytes(&Poly_models[polynum]);
++  Model_store_pageins++;
++  Model_last_use[polynum] = ++Model_clock;
+ 
+   // See if textures need to be remapped
+   int remap = 0;
+@@ -2166,15 +2195,41 @@ void PageInPolymodel(int polynum, int type, float *size_ptr) {
+     ReloadModelTextures(polynum);
+   }
+ 
+-  if (type != -1) {
++  // As for a model that was still in memory: the size is computed once
++  bool known = Model_dropped[polynum] && (Poly_models[polynum].flags & PMF_SIZE_COMPUTED);
++  Model_dropped[polynum] = 0;
++  if (type != -1 && !known) {
+     ComputeDefaultSize(type, polynum, size_ptr);
+   }
+ }
+ 
++// The model store: the data of a model goes when the limit is passed, the model that was used longest ago first, and comes
++// back from its file on the next use.  ModelStoreTrim() may be called only where nobody holds a pointer into a model.
++bool ModelDropped(int polynum) { return Model_dropped[polynum]; }
++
++void ModelPin(int polynum) { Model_pinned[polynum] = 1; }
++
++void ModelStoreTrim() {
++  while (Model_store_limit >= 0 && Model_store_bytes > Model_store_limit) {
++    int best = -1;
++    for (int i = 0; i < MAX_POLY_MODELS; i++)
++      if (Model_bytes[i] && !Model_pinned[i] && (best < 0 || Model_last_use[i] < Model_last_use[best]))
++        best = i;
++    if (best < 0)
++      return;
++    FreePolymodelParts(best, true);
++    Model_dropped[best] = 1;
++  }
++}
++
+ // Gets a pointer to a polymodel.  Pages it in if neccessary
+ poly_model *GetPolymodelPointer(int polynum) {
++  // Some callers ask before they test whether the object has a model at all
++  if (polynum < 0 || polynum >= MAX_POLY_MODELS || !Poly_models[polynum].used)
++    return &Poly_models[polynum];
+   if (Poly_models[polynum].flags & PMF_NOT_RESIDENT)
+     PageInPolymodel(polynum);
++  Model_last_use[polynum] = ++Model_clock;
+ 
+   return (&Poly_models[polynum]);
+ }
+@@ -2220,7 +2275,7 @@ void DonePolyModelPosInstance() {
+ 
+ void SetNormalizedTimeObjTimed(object *obj, float *normalized_time) {
+   int i, j;
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   object_info *obj_info = &Object_info[obj->id];
+ 
+   if (obj->type == OBJ_PLAYER || obj->type == OBJ_WEAPON)
+@@ -2296,7 +2351,7 @@ void SetNormalizedTimeObj(object *obj, float *normalized_time) {
+   float norm_anim_frame = GetNormalizedKeyframe(obj->rtype.pobj_info.model_num, obj->rtype.pobj_info.anim_frame);
+ 
+   // Setup all the subobjects for the keyframe
+-  for (i = 0; i < Poly_models[obj->rtype.pobj_info.model_num].n_models; i++)
++  for (i = 0; i < GetPolymodelPointer(obj->rtype.pobj_info.model_num)->n_models; i++)
+     normalized_time[i] = norm_anim_frame;
+ 
+   // Currently, we are not handling player weapons in this manner
+@@ -2777,8 +2832,6 @@ void DrawPolygonModel(vector *pos, matrix *orient, int model_num, float *normali
+   poly_model *po;
+ 
+   ASSERT(Poly_models[model_num].used);
+-  ASSERT(!(Poly_models[model_num].flags & PMF_NOT_RESIDENT));
+-
+   GetPolymodelPointer(model_num);
+ 
+   Polymodel_use_effect = use_effect;
+@@ -2790,7 +2843,7 @@ void DrawPolygonModel(vector *pos, matrix *orient, int model_num, float *normali
+   rend_SetOverlayType(OT_NONE);
+   rend_SetLighting(LS_NONE);
+ 
+-  po = &Poly_models[model_num];
++  po = GetPolymodelPointer(model_num);
+ 
+   g3_StartInstanceMatrix(pos, orient);
+ 
+@@ -2855,8 +2908,6 @@ void DrawPolygonModel(vector *pos, matrix *orient, int model_num, float *normali
+   Polymodel_use_effect = use_effect;
+ 
+   ASSERT(Poly_models[model_num].used);
+-  ASSERT(!(Poly_models[model_num].flags & PMF_NOT_RESIDENT));
+-
+   GetPolymodelPointer(model_num);
+ 
+   rend_SetOverlayType(OT_NONE);
+@@ -2884,7 +2935,7 @@ void DrawPolygonModel(vector *pos, matrix *orient, int model_num, float *normali
+   g3_StartInstanceMatrix(pos, orient);
+   StartLightInstance(pos, orient);
+ 
+-  po = &Poly_models[model_num];
++  po = GetPolymodelPointer(model_num);
+   SetModelAnglesAndPos(po, normalized_time, f_render_sub);
+ 
+   if (f_render_sub == 0xFFFFFFFF || overlay) // draw entire object
+@@ -2929,8 +2980,6 @@ void DrawPolygonModel(vector *pos, matrix *orient, int model_num, float *normali
+   poly_model *po;
+ 
+   ASSERT(Poly_models[model_num].used);
+-  ASSERT(!(Poly_models[model_num].flags & PMF_NOT_RESIDENT));
+-
+   GetPolymodelPointer(model_num);
+ 
+   Polymodel_use_effect = use_effect;
+@@ -2953,7 +3002,7 @@ void DrawPolygonModel(vector *pos, matrix *orient, int model_num, float *normali
+   g3_StartInstanceMatrix(pos, orient);
+   StartLightInstance(pos, orient);
+ 
+-  po = &Poly_models[model_num];
++  po = GetPolymodelPointer(model_num);
+   SetModelAnglesAndPos(po, normalized_time, f_render_sub);
+ 
+   if (f_render_sub == 0xFFFFFFFF || overlay) // draw entire object
+@@ -3020,7 +3069,7 @@ int InitModels() {
+ // keyframe
+ // Handle is an index into the Poly_models array
+ float GetNormalizedKeyframe(int handle, float num) {
+-  poly_model *pm = &Poly_models[handle];
++  poly_model *pm = GetPolymodelPointer(handle);
+ 
+   ASSERT(!(pm->flags & PMF_NOT_RESIDENT));
+ 
+diff --git a/model/polymodel.h b/model/polymodel.h
+index b6e863a..78baf07 100644
+--- a/model/polymodel.h
++++ b/model/polymodel.h
+@@ -413,6 +413,12 @@ void PageInPolymodel(int polynum, int type = -1, float *size_ptr = nullptr);
+ // Gets a pointer to a polymodel.  Pages it in if neccessary
+ poly_model *GetPolymodelPointer(int polynum);
+ 
++extern int Model_store_limit;                      // bytes; -1: no limit
++extern int Model_store_bytes, Model_store_pageins;
++void ModelStoreTrim();                             // where nobody holds a pointer into a model: between frames, objects
++bool ModelDropped(int polynum);                    // was in memory in this level: its sizes are known
++void ModelPin(int polynum);                        // stays in memory
++
+ // Frees all the polymodel data, but doesn't free the actual polymodel itself
+ void FreePolymodelData(int i);
+ 
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index 0a9d8bd..07c82ff 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -2985,7 +2985,7 @@ bool BBoxPlaneIntersection(bool fast_exit, vector *collision_point, vector *coll
+         vector plane_pnt;
+         vector verts[12];
+         vector norms[6];
+-        poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++        poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+         int i, j, k;
+         vector rel[32];
+         float dot[32];
+@@ -3217,7 +3217,7 @@ bool BBoxPlaneIntersection(bool fast_exit, vector *collision_point, vector *coll
+                            vector *rotvel, vector *velocity) {
+   vector plane_pnt;
+   vector verts[12];
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   int i;
+   vector rel[32];
+   float dot[32];
+diff --git a/physics/newstyle_fi.cpp b/physics/newstyle_fi.cpp
+index 7338310..8de2244 100644
+--- a/physics/newstyle_fi.cpp
++++ b/physics/newstyle_fi.cpp
+@@ -335,7 +335,7 @@ void CollidePolygonModel(vector *pos, matrix *orient, int model_num, float *norm
+ 
+   fvi_check_param = false;
+ 
+-  po = &Poly_models[model_num];
++  po = GetPolymodelPointer(model_num);
+ 
+   newstyle_StartInstanceMatrix(pos, orient);
+ 
+@@ -422,7 +422,7 @@ bool PolyCollideObject(object *obj) {
+     vector pnt = fvi_hit_data_ptr->hit_face_pnt[0];
+     int mn = fvi_hit_data_ptr->hit_subobject[0];
+     matrix m;
+-    poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++    poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+     while (mn != -1) {
+       vector tpnt;
+diff --git a/physics/physics.cpp b/physics/physics.cpp
+index 6a4b106..72da90f 100644
+--- a/physics/physics.cpp
++++ b/physics/physics.cpp
+@@ -98,7 +98,7 @@ void DoPhysLinkedFrame(object *obj) {
+     int mn; // submodel number
+     float normalized_time[MAX_SUBOBJECTS];
+ 
+-    pm = &Poly_models[parent->rtype.pobj_info.model_num];
++    pm = GetPolymodelPointer(parent->rtype.pobj_info.model_num);
+     ASSERT(pm->used);
+ 
+     SetNormalizedTimeObj(parent, normalized_time);
+@@ -171,7 +171,7 @@ bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, in
+     return false;
+   }
+ 
+-  pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+   if (pm->n_ground == 0) {
+     LOG_WARNING.printf("Object %d with no weapons is firing.", ground_num);
+@@ -1661,7 +1661,7 @@ bool PhysComputeWalkerPosOrient(object *obj, vector *pos, matrix *orient) {
+   vector pnt[3];
+   vector tpnt = obj->pos;
+   matrix tmatrix = obj->orient;
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+   int num_gps = (pm->n_ground == 5) ? 3 : 1;
+   int i;
+ 
+@@ -1949,7 +1949,7 @@ void do_walking_sim(object *obj) {
+ 
+   bool f_continue_sim;            // Should we run another simulation loop
+ 
+-  poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++  poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+ 
+   // Assert conditions
+   ASSERT(obj->type != OBJ_NONE);
+@@ -2081,7 +2081,7 @@ void do_walking_sim(object *obj) {
+             if (obj->mtype.phys_info.flags & PF_POINT_COLLIDE_WALLS) {
+               fq.rad = 0.0f;
+             } else if (!ROOMNUM_OUTSIDE(obj->roomnum)) {
+-              poly_model *pm = &Poly_models[obj->rtype.pobj_info.model_num];
++              poly_model *pm = GetPolymodelPointer(obj->rtype.pobj_info.model_num);
+               int num_gps = (pm->n_ground == 5) ? 3 : 1;
+ 
+               if (num_gps == 3)

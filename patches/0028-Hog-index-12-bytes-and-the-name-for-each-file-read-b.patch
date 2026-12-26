@@ -1,0 +1,138 @@
+From f6835634d5bf1f7e82b9c7d57bc0d156fec9b58c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:26:44 +0100
+Subject: [PATCH 28/36] Hog index: 12 bytes and the name for each file; read
+ buffer of a music stream 4 kB
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ cfile/cfile.cpp             | 47 +++++++++++++++++--------------------
+ third_party/libacm/decode.c |  2 +-
+ 2 files changed, 23 insertions(+), 26 deletions(-)
+
+diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
+index e900c63..82bbe47 100644
+--- a/cfile/cfile.cpp
++++ b/cfile/cfile.cpp
+@@ -40,17 +40,17 @@
+ 
+ // Library structures
+ struct library_entry {
+-  char name[PSFILENAME_LEN + 1]; // just the filename part
+-  uint32_t offset;               // offset into library file
+-  uint32_t length;               // length of this file
+-  uint32_t timestamp;            // time and date of file
+-  uint32_t flags;                // misc flags
++  uint32_t name;   // just the filename part: offset into library::names
++  uint32_t offset; // offset into library file
++  uint32_t length; // length of this file
+ };
+ 
+ struct library {
+   std::filesystem::path name; // includes path + filename
+   uint32_t nfiles = 0;
+-  std::vector<std::unique_ptr<library_entry>> entries;
++  std::vector<library_entry> entries;
++  std::vector<char> names; // the names of all entries, one after the other
++  char *name_of(int i) { return names.data() + entries[i].name; }
+   std::shared_ptr<library> next;
+   int handle = 0;       // identifier for this lib
+   FILE *file = nullptr; // pointer to file for this lib, if no one using it
+@@ -275,18 +275,14 @@ int cf_OpenLibrary(const std::filesystem::path &libname) {
+       return 0;
+     }
+     // Make sure files are in order
+-    ASSERT((i == 0) || (stricmp(entry.name, lib->entries[i - 1]->name) >= 0));
++    ASSERT((i == 0) || (stricmp(entry.name, lib->name_of(i - 1)) >= 0));
+     // Copy into table
+-    std::unique_ptr<library_entry> lib_entry = std::make_unique<library_entry>();
+-    strcpy(lib_entry->name, entry.name);
+-    lib_entry->flags = entry.flags;
+-    lib_entry->length = entry.len;
+-    lib_entry->offset = offset;
+-    lib_entry->timestamp = entry.timestamp;
+-    lib->entries.push_back(std::move(lib_entry));
++    lib->entries.push_back({(uint32_t)lib->names.size(), offset, entry.len});
++    lib->names.insert(lib->names.end(), entry.name, entry.name + strlen(entry.name) + 1);
+ 
+     offset += entry.len;
+   }
++  lib->names.shrink_to_fit();
+   // assign a handle
+   lib->handle = ++lib_handle;
+   // Save the file pointer
+@@ -378,7 +374,7 @@ CFILE *cf_OpenFileInLibrary(const std::filesystem::path &filename, int libhandle
+ 
+   do {
+     i = (first + last) / 2;
+-    c = stricmp(PATH_TO_CSTR(filename), lib->entries[i]->name); // compare to current
++    c = stricmp(PATH_TO_CSTR(filename), lib->name_of(i)); // compare to current
+     if (c == 0) {
+       found = true;
+       break;
+@@ -413,11 +409,11 @@ CFILE *cf_OpenFileInLibrary(const std::filesystem::path &filename, int libhandle
+   auto cfile = mem_rmalloc<CFILE>();
+   if (!cfile)
+     Error("Out of memory in cf_OpenFileInLibrary()");
+-  cfile->name = lib->entries[i]->name;
++  cfile->name = lib->name_of(i);
+   cfile->file = fp;
+   cfile->lib_handle = lib->handle;
+-  cfile->size = lib->entries[i]->length;
+-  cfile->lib_offset = lib->entries[i]->offset;
++  cfile->size = lib->entries[i].length;
++  cfile->lib_offset = lib->entries[i].offset;
+   cfile->position = 0;
+   cfile->flags = 0;
+   r = fseek(fp, cfile->lib_offset, SEEK_SET);
+@@ -435,7 +431,7 @@ CFILE *open_file_in_lib(const char *filename) {
+     int first = 0, last = lib->nfiles - 1, c, found = 0;
+     do {
+       i = (first + last) / 2;
+-      c = stricmp(filename, lib->entries[i]->name); // compare to current
++      c = stricmp(filename, lib->name_of(i)); // compare to current
+       if (c == 0) {                                 // found it
+         found = 1;
+         break;
+@@ -466,11 +462,11 @@ CFILE *open_file_in_lib(const char *filename) {
+       cfile = mem_rmalloc<CFILE>();
+       if (!cfile)
+         Error("Out of memory in open_file_in_lib()");
+-      cfile->name = lib->entries[i]->name;
++      cfile->name = lib->name_of(i);
+       cfile->file = fp;
+       cfile->lib_handle = lib->handle;
+-      cfile->size = lib->entries[i]->length;
+-      cfile->lib_offset = lib->entries[i]->offset;
++      cfile->size = lib->entries[i].length;
++      cfile->lib_offset = lib->entries[i].offset;
+       cfile->position = 0;
+       cfile->flags = 0;
+       r = fseek(fp, cfile->lib_offset, SEEK_SET);
+@@ -1021,9 +1017,10 @@ int cf_DoForeachFileInLibrary(int handle, const std::filesystem::path &ext,
+     return 0;
+   // Iterate entries on found library
+   int result = 0;
+-  for (const auto &item : search_library->entries) {
+-    if (stricmp(PATH_TO_CSTR(std::filesystem::path(item->name).extension()), PATH_TO_CSTR(ext)) == 0) {
+-      func(item->name);
++  for (int i = 0; i < (int)search_library->entries.size(); i++) {
++    const char *name = search_library->name_of(i);
++    if (stricmp(PATH_TO_CSTR(std::filesystem::path(name).extension()), PATH_TO_CSTR(ext)) == 0) {
++      func(name);
+       result++;
+     }
+   }
+diff --git a/third_party/libacm/decode.c b/third_party/libacm/decode.c
+index 2c872b5..ed97057 100644
+--- a/third_party/libacm/decode.c
++++ b/third_party/libacm/decode.c
+@@ -27,7 +27,7 @@
+ 
+ #include "libacm.h"
+ 
+-#define ACM_BUFLEN	(64*1024)
++#define ACM_BUFLEN	(4*1024)
+ 
+ #define ACM_EXPECTED_EOF -99
+ 

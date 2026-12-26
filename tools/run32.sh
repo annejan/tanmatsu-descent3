@@ -16,10 +16,14 @@ export D3SCOUT_SAVEFILE="$r/scout.sav" D3SCOUT_PICSTRIDE="${PICS:-0}"
 [ -n "$PEAKDUMP" ] && export D3SCOUT_HEAPDUMP="$r/heap" D3SCOUT_PEAKDUMP="$PEAKDUMP:$r/heap.peak"
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
 cd "$here/gamedata" || exit 1
-taskset -c "${CORE:-12}" $WRAP "${BIN:-$here/build32/build/Descent3}" -additionaldir "$here/gamedata" -additionaldir "$here/build32/build" \
+taskset -c "${CORE:-4}" $WRAP "${BIN:-$here/build32/build/Descent3}" -additionaldir "$here/gamedata" -additionaldir "$here/build32/build" \
   -tempdir "$r/tmp" -nointro -nonetwork -nomousegrab -windowed -Width 400 -Height 240 -pilot scout -randseed 1999 -mission "${MISSION:-d3}" \
   -loadlevel "$level" "$@" > "$r/stdout.txt" 2>&1
 code=$?
 grep '^P ' "$r/frames.txt"
+# The game's signal handler leaves with exit code 0
+case $plan in *exit) grep -q '^P exit' "$r/frames.txt" || code=99;; esac
+# Script modules of another build do not load (checksum); the game goes on without them and does less
+grep -q "Unable to load module ([a-zA-Z0-9]" "$r/stdout.txt" && { echo "script modules do not match the program"; code=98; }
 [ $code = 0 ] || { echo "exit code $code"; tail -3 "$r/stdout.txt"; }
 exit $code

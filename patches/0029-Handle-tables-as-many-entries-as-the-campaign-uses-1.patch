@@ -1,0 +1,108 @@
+From 66ea7ab50e2ba9aa5ad224bcde8ef627f448483b Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 16:26:44 +0100
+Subject: [PATCH 29/36] Handle tables: as many entries as the campaign uses;
+ 1000 objects, 1500 visual effects
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt                | 2 +-
+ Descent3/gamefile.h           | 2 +-
+ Descent3/gametexture.h        | 2 +-
+ Descent3/viseffect_external.h | 2 +-
+ lib/bitmap.h                  | 2 +-
+ lib/object_external_struct.h  | 2 +-
+ lib/polymodel_external.h      | 2 +-
+ 7 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fb09a02..825b9f5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -149,7 +149,7 @@ endif()
+ if (CMAKE_SIZEOF_VOID_P EQUAL 8)
+   add_definitions(-DCHECKSUM=2273889838UL)
+ else()
+-  add_definitions(-DCHECKSUM=2273873310UL)
++  add_definitions(-DCHECKSUM=2273873070UL) # an object is 60 bytes smaller with 1000 objects
+ endif()
+ 
+ if(BUILD_TESTING)
+diff --git a/Descent3/gamefile.h b/Descent3/gamefile.h
+index 9cc8cb9..0bcf04d 100644
+--- a/Descent3/gamefile.h
++++ b/Descent3/gamefile.h
+@@ -22,7 +22,7 @@
+ #include "pstypes.h"
+ #include "manage.h"
+ 
+-#define MAX_GAMEFILES 1500
++#define MAX_GAMEFILES 1410
+ 
+ struct gamefile {
+   char name[PAGENAME_LEN];
+diff --git a/Descent3/gametexture.h b/Descent3/gametexture.h
+index 30d1f8b..37b68b6 100644
+--- a/Descent3/gametexture.h
++++ b/Descent3/gametexture.h
+@@ -241,7 +241,7 @@
+ #define TINY_TEXTURE 3   // 1/8 of a normal texture
+ #define HUGE_TEXTURE 4   // Double the size of a normal texture
+ 
+-#define MAX_TEXTURES 3100
++#define MAX_TEXTURES 2600
+ 
+ #define PROC_MEMORY_TYPE_NONE 0
+ #define PROC_MEMORY_TYPE_FIRE 1
+diff --git a/Descent3/viseffect_external.h b/Descent3/viseffect_external.h
+index ea0bc29..67b4af6 100644
+--- a/Descent3/viseffect_external.h
++++ b/Descent3/viseffect_external.h
+@@ -53,7 +53,7 @@
+ #include <cstdint>
+ #include "vecmat.h"
+ 
+-#define MAX_VIS_EFFECTS 5000
++#define MAX_VIS_EFFECTS 1500
+ 
+ // types
+ #define VIS_NONE 0
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index dfa727b..300f6bf 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -24,7 +24,7 @@
+ #include "cfile.h"
+ #include "crossplat.h" //needed for stricmp's throughout bitmap lib
+ 
+-#define MAX_BITMAPS 5000
++#define MAX_BITMAPS 3400
+ #define NUM_MIP_LEVELS 5
+ 
+ // It really doesn't matter what these are, as long as it is above 10
+diff --git a/lib/object_external_struct.h b/lib/object_external_struct.h
+index 7cf7d63..07a976c 100644
+--- a/lib/object_external_struct.h
++++ b/lib/object_external_struct.h
+@@ -104,7 +104,7 @@
+ #define OBJECT_EXTERNAL_STRUCT_H
+ 
+ // IMPORTANT: make sure MAX_OBJECTS meshes with handle bit allocation
+-#define MAX_OBJECTS 1500 // total number of objects in world
++#define MAX_OBJECTS 1000 // total number of objects in world
+ 
+ // Splinter stuff
+ #define MAX_VERTS_PER_SPLINTER 4
+diff --git a/lib/polymodel_external.h b/lib/polymodel_external.h
+index 1a968f7..c8926a4 100644
+--- a/lib/polymodel_external.h
++++ b/lib/polymodel_external.h
+@@ -63,7 +63,7 @@
+ #include "robotfirestruct.h"
+ #include "vecmat_external.h"
+ 
+-#define MAX_POLY_MODELS 1200
++#define MAX_POLY_MODELS 1000
+ 
+ #define MAX_MODEL_TEXTURES 35
+ #define MAX_POLYGON_VECS 2500

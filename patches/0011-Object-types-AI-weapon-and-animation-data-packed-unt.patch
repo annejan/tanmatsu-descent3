@@ -1,0 +1,205 @@
+From 64881e50871a08880bbf397518d8c43a52f8615c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sat, 26 Dec 2026 15:36:04 +0100
+Subject: [PATCH 11/36] Object types: AI, weapon and animation data packed
+ until the type is used
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp |  1 +
+ Descent3/objinfo.cpp      | 11 ++++++
+ Descent3/objinfo.h        | 10 ++++--
+ lib/packedblock.h         | 72 +++++++++++++++++++++++++++++++++++++++
+ manage/generic.cpp        |  8 +++--
+ 5 files changed, 97 insertions(+), 5 deletions(-)
+ create mode 100644 lib/packedblock.h
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 7c1ab10..9050920 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1776,6 +1776,7 @@ void FlushDataCache() {
+ 
+   // This must be done before we free polymodels
+   FreeAllObjects();
++  PackObjectInfo();
+ 
+ #ifdef EDITOR
+   if (Network_up)
+diff --git a/Descent3/objinfo.cpp b/Descent3/objinfo.cpp
+index 1b9fda6..1e6e71e 100644
+--- a/Descent3/objinfo.cpp
++++ b/Descent3/objinfo.cpp
+@@ -218,6 +218,14 @@ void FreeObjectID(int n) {
+   }
+ }
+ 
++void PackObjectInfo() {
++  for (int i = 0; i < MAX_OBJECT_IDS; i++) {
++    Object_info[i].ai_info.pack();
++    Object_info[i].static_wb.pack();
++    Object_info[i].anim.pack();
++  }
++}
++
+ // Frees up all the Objects and any memory allocated
+ void FreeObjectInfo(void) {
+   for (int i = 0; i < MAX_OBJECT_IDS; i++) {
+@@ -378,6 +386,9 @@ void RemapStaticIDs() {
+ 
+     // Free up the old slot
+     Object_info[cur_index].type = OBJ_NONE;
++    Object_info[cur_index].ai_info = nullptr; // these belong to the new slot now
++    Object_info[cur_index].static_wb = nullptr;
++    Object_info[cur_index].anim = nullptr;
+ 
+     // Remap the objects that used this ID
+     RemapObjects(cur_index, i);
+diff --git a/Descent3/objinfo.h b/Descent3/objinfo.h
+index 93c7abb..fb6e525 100644
+--- a/Descent3/objinfo.h
++++ b/Descent3/objinfo.h
+@@ -310,6 +310,7 @@
+ #ifndef _OBJINFO_H
+ #define _OBJINFO_H
+ 
++#include "packedblock.h"
+ #include "object.h"
+ #include "manage.h"
+ #include "DeathInfo.h"
+@@ -503,18 +504,21 @@ struct object_info {
+   uint8_t death_probabilities[MAX_DEATH_TYPES]; // how likely each death is, from 0-100 (percent)
+ 
+   // Valid for AI objects only
+-  t_ai_info *ai_info; // the AI info for this obj type
++  PackedBlock<t_ai_info, 1> ai_info; // the AI info for this obj type
+ 
+   // Valid for polygon models with weapons
+-  otype_wb_info *static_wb;
++  PackedBlock<otype_wb_info, MAX_WBS_PER_OBJ> static_wb;
+   //	otype_wb_info static_wb[MAX_WBS_PER_OBJ];
+ 
+   // Valid for polygon model objects only
+-  anim_elem *anim; // which anim states are active
++  PackedBlock<anim_elem, NUM_MOVEMENT_CLASSES> anim; // which anim states are active
+   //	anim_elem		anim[NUM_MOVEMENT_CLASSES];	// which anim states are active
+ 
+ };
+ 
++// Puts the three blocks above of every object type away until their next use
++void PackObjectInfo();
++
+ // The big array of object info
+ extern object_info Object_info[];
+ 
+diff --git a/lib/packedblock.h b/lib/packedblock.h
+new file mode 100644
+index 0000000..1b045a8
+--- /dev/null
++++ b/lib/packedblock.h
+@@ -0,0 +1,72 @@
++// A pointer to an array of N that can put its data away.  pack() stores the runs of non-zero words only; the next use
++// brings the array back.  Lossless, so data that was changed in between is kept.
++#pragma once
++#include <cstdint>
++#include <cstring>
++
++#include "mem.h"
++
++typedef uint32_t __attribute__((may_alias)) packed_word;
++
++template <class T, int N> class PackedBlock {
++  static_assert(sizeof(T) * N % 4 == 0);
++  static constexpr int WORDS = sizeof(T) * N / 4;
++  T *m_data;
++  uint32_t *m_packed; // pairs of (zeros << 16 | words that follow), words
++
++  T *unpack() {
++    packed_word *d = (packed_word *)mem_malloc(WORDS * 4);
++    memset(d, 0, WORDS * 4);
++    const uint32_t *s = m_packed;
++    for (int i = 0; i < WORDS;) {
++      uint32_t h = *s++;
++      i += h >> 16;
++      memcpy(d + i, s, (h & 0xffff) * 4);
++      i += h & 0xffff;
++      s += h & 0xffff;
++    }
++    mem_free(m_packed);
++    m_packed = nullptr;
++    return m_data = (T *)d;
++  }
++
++public:
++  explicit operator bool() const { return m_data || m_packed; }
++  operator T *() { return m_packed ? unpack() : m_data; }
++  T *operator->() { return *this; }
++  T &operator[](int i) { return ((T *)*this)[i]; }
++  PackedBlock &operator=(T *p) {
++    m_data = p;
++    m_packed = nullptr;
++    return *this;
++  }
++
++  void pack() {
++    if (!m_data)
++      return;
++    const packed_word *d = (const packed_word *)m_data;
++    uint32_t *out = nullptr;
++    for (int pass = 0; pass < 2; pass++) {
++      int n = 0;
++      for (int i = 0; i < WORDS;) {
++        int z = i;
++        while (z < WORDS && d[z] == 0)
++          z++;
++        int e = z;
++        while (e < WORDS && d[e] != 0)
++          e++;
++        if (pass) {
++          out[n] = (uint32_t)(z - i) << 16 | (uint32_t)(e - z);
++          memcpy(out + n + 1, d + z, (e - z) * 4);
++        }
++        n += 1 + e - z;
++        i = e;
++      }
++      if (!pass)
++        out = (uint32_t *)mem_malloc(n * 4);
++    }
++    mem_free(m_data);
++    m_data = nullptr;
++    m_packed = out;
++  }
++};
+diff --git a/manage/generic.cpp b/manage/generic.cpp
+index 8cdb394..fad4ca9 100644
+--- a/manage/generic.cpp
++++ b/manage/generic.cpp
+@@ -122,7 +122,8 @@
+  * manage.h and multi.h
+  *
+  * 73    1/13/99 7:04a Jeff
+- * put #ifdef around #include <windows.h>
++ * put #ifdef around #include <cstddef>
++#include <windows.h>
+  *
+  * 72    12/30/98 5:17p Jeff
+  * changes made to handle script name override, to override the name of
+@@ -1898,6 +1899,9 @@ int mng_SetAndLoadGeneric(mngs_generic_page *genericpage, CFILE *infile) {
+   if (!mng_AssignGenericPageToObjInfo(genericpage, n, infile))
+     return -1;
+ 
++  Object_info[n].ai_info.pack();
++  Object_info[n].static_wb.pack();
++  Object_info[n].anim.pack();
+   return n;
+ }
+ 
+@@ -1913,7 +1917,7 @@ int mng_AssignGenericPageToObjInfo(mngs_generic_page *genericpage, int n, CFILE
+   //	memcpy (objinfopointer,&genericpage->objinfo_struct,sizeof(*objinfopointer));
+   // Description pointer is simply moved
+   memcpy(objinfopointer, &genericpage->objinfo_struct,
+-         sizeof(*objinfopointer) - sizeof(anim_elem *) - sizeof(otype_wb_info *) - sizeof(t_ai_info *));
++         offsetof(object_info, ai_info));
+   genericpage->objinfo_struct.description = nullptr;
+ 
+   strcpy(objinfopointer->name, genericpage->objinfo_struct.name);
