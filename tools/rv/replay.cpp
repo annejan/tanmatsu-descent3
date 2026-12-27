@@ -18,7 +18,7 @@ static uint32_t call(uint32_t number, uint32_t a, uint32_t b = 0) {
   __asm__ volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a7) : "memory");
   return a0;
 }
-alignas(128) static char inner[400 * R_BAND * 7 * 2 + 1024 + 400 * 24 * 6]; // band buffers
+alignas(128) static char inner[400 * R_BAND * 7 * 2 + 1088 + 400 * 24 * 6]; // band buffers
 static size_t inner_at;
 extern "C" {
 void *malloc(size_t n) { // never freed
@@ -51,6 +51,8 @@ int atoi(const char *) { return 0; }
 void *operator new(size_t n) { return malloc(n); }
 void operator delete(void *) noexcept {}
 void operator delete(void *, size_t) noexcept {}
+void d3_mix_help() {}
+uint32_t d3_mix_us() { return 0; }
 FILE *scout_log_file() { return nullptr; }
 uint32_t d3_ticks() { return 0; }
 float d3_ticks_per_us() { return 1; }
@@ -105,7 +107,7 @@ extern "C" void begin(uint8_t *image) {
   call(6, (uint32_t) "skip");
   feed(image), call(6, (uint32_t) "new-add");
   soft_job = &soft[0];
-  soft_next = 0;
+  *soft_next = 0;
   soft_bands(0);
   call(6, (uint32_t) "new-draw");
   call(4, 0);

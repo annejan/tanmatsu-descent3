@@ -6,6 +6,7 @@ import os
 parts = ['other', 'ai', 'objects', 'music', 'mixer', 'render', 'visible', 'rooms', 'terrain', 'models', 'hud', 'card']
 SHARE = float(os.environ.get('SHARE', 1.2))
 new = {'1': 32.2 / 55.4, '8': 31.0 / 62.3}  # drawing: simulator / the old way on the badge, same ten pictures
+MIX = int(os.environ.get('MIX', 0))  # 1: the sound is added up on core 1
 panel = float(os.environ.get('PANEL', 0))
 def load(l):
     g, r = [], []
@@ -20,9 +21,9 @@ def load(l):
 def run(l, half=None):
     out, before = [], 0
     for g, (hand, old) in load(l):
-        e = sum(v * (.5 if k == half else 1) for k, v in g.items() if k != 'render') * 1.04
+        e = sum(v * (.5 if k == half else 1) for k, v in g.items() if k != 'render' and not (MIX and k == 'mixer')) * 1.04
         e += (hand + 1.5) * (.5 if half == 'list' else 1)
-        d = before * SHARE + panel
+        d = before * SHARE + panel + (g['mixer'] * SHARE * (.5 if half == 'mixer' else 1) if MIX else 0)
         out.append(e if d <= e else (e + d) / 2)
         before = old * new[l] * (.5 if half == 'pixels' else 1)
     return out[1:]

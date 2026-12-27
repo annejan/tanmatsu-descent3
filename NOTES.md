@@ -229,7 +229,7 @@ the new one in modes 5, 6 and 7; 20 pictures of each level drawn by two threads 
 Checked on the PC as well: the plan "20 frames, flight, save, 20 frames, load, change to level 1, flight" with stores of
 300 kB, so that textures go all the time: 541 equal state hashes with and without drawing, and no report of the address sanitizer
 (`host/build.sh asan`). With the cut files of the card folder the sanitizer reported one read of a byte in front of
-`Terrain_seg` in `hlsSystem::ComputePlayInfo()`: an object outside the world, an older fault of the engine, not repaired.
+`Terrain_seg` in `hlsSystem::ComputePlayInfo()`: see "After the report" below, repaired since.
 
 Estimate for the badge (`tools/twocores.py`: the badge's engine time of each picture in slot 4 x 1.04, drawing scaled by the
 simulator x 1.2 for the shared PSRAM, no panel). Time from picture to picture, ms:
@@ -259,7 +259,27 @@ the bar, and its error (11 to 20%) is larger than the margin. Only the badge can
 5. If there is time, `d3run-1-small.txt`: 320x192 in level 1.
 6. Fetch one `pic00100.565`; delete the app, back to BadgeLink mode, release.
 
+`both` and `small` have the sound added up on core 1 (`D3_MIX=1`), `turns` has not: the S lines of level 8 must be equal in both.
+The heartbeat in `d3-log.txt` counts key events: press some keys in a run and see that they come in.
+
 Read with `PICS=100 python3 tools/drawsum.py frames.txt`. Sound is mixed but does not go to the speaker.
+
+### After the report, same day
+
+- **Keys.** The BSP's task that reads the keys and the short press of the power button has priority 0 and would get no time beside
+  this renderer. `raise_key_tasks()` in `port/app/d3_app.c` puts it and FreeRTOS's timer task at 7, as tanmatsu-jazz2 does. The
+  heartbeat (now priority 5, above the drawing) writes how many key events came in 10 s. Not yet seen on the badge. **The app has
+  no controls yet**: the ship flies by a script, and no key reaches the engine.
+- **The byte in front of `Terrain_seg`.** Real, and it happens with the full data too: `exit()` inside a level frees all objects
+  while their scripts are attached; the super trooper's script destroys its other half, with a sound, after the player's object
+  has gone. Shown with `D3_ATEXIT=1` under the sanitizer, gone with patch 44. It does not happen in play: no case in all 17 levels with
+  tour, save and load (`tools/all.sh noroom`), and a normal end of a level detaches the scripts first. The badge's exit() goes
+  straight to the launcher, so it never ran this code.
+- **Sound on core 1** (patch 45, `port/plugin/d3_mix.cpp`, `D3_MIX=1`). The game moves its sounds on at the start of a frame, as
+  before, and notes the pieces; core 1 adds them up between two bands. So nothing that the game asks depends on the other core.
+  Equal on the PC: state hashes in levels 1 and 8 and over save, load and level change, three times; and a hash of the sound
+  itself with the real samples. The sanitizer reports nothing. Estimate: level 8 47.4 to 44.9 ms (21.1 to 22.3 a second),
+  level 1 no gain (43.0): its core 1 is the busy one.
 
 ## Decisions for a port, if one starts
 
@@ -320,3 +340,6 @@ Read with `PICS=100 python3 tools/drawsum.py frames.txt`. Sound is mixed but doe
 - Light in unsigned 16-bit steps between corners must not reach zero: rounding goes a little below and that is the brightest value. A few dozen coloured pixels in dark places passed a PSNR check of 30 dB; a count of "far brighter than every neighbour in the old picture" found them, and so did a look at the sheet. Source: tools/specks.py. Badge: no. Belongs: symptoms (wrong colours).
 - Rounding down in each blended layer turns smoke yellow in RGB565, since blue loses most. Add a half before the cut. Source: d3_raster.cpp over_c(). Badge: no. Belongs: symptoms (wrong colours).
 - A renderer on the other core reads textures one picture longer than the engine thinks. One hook before pixels are freed, which ends the picture, is enough; test it with stores that are far too small under the address sanitizer. Source: patch 43. Badge: no. Belongs: symptoms/6-slow.md.
+- To move a mixer to the other core without a race, split it: the game thread advances every sound and notes the pieces (pointer, start, length, volumes), and the other core only adds them. Copy the pieces of streams, and finish before samples are freed. State and sound were equal bit for bit, where a mixer thread as on a PC makes "is it still playing" depend on timing. Source: patch 45, port/plugin/d3_mix.cpp. Badge: not yet. Belongs: audio.md.
+- A silent test folder (samples are zeros) proves nothing about sound: compare the sound's hash with the real samples. Source: tools/cardfolder.py --silent. Badge: no. Belongs: diagnostics.md.
+- exit() of a C++ game runs its atexit handlers, which may play the game's scripts on half-freed objects. On the badge go straight to the launcher. Source: upstream Descent3/object.cpp FreeAllObjects(). Badge: no. Belongs: diagnostics.md.

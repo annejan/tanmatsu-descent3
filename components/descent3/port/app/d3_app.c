@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 
 #include "bsp/device.h"
+#include "bsp/input.h"
 #include "d3_host.h"
 #include "d3_tanmatsu.h"
 #include "esp_heap_caps.h"
@@ -19,8 +20,10 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/timers.h"
 #include "tpk_crashlog.h"
 #include "tpk_display.h"
 #include "tpk_profiler.h"
@@ -186,6 +189,24 @@ static void alloc_failed(size_t size, uint32_t caps, const char* function) {
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
+// The BSP's task that reads the badge's keys and the short press of the power button has priority 0: it runs only while
+// a core has nothing to do, and with the engine on one core and the drawing on both that is never. It asks which keys are
+// down now, so a press that is over is lost. Volume down comes by way of the timer task, priority 1. Both go above the
+// game (5) and the drawing (4), under the panel's task (8). They wait almost all the time. After tanmatsu-jazz2's
+// j2_input.c, where no key came in until this was done.
+static TaskHandle_t key_task;
+static void raise_key_tasks(void) {
+    char name[configMAX_TASK_NAME_LEN];  // FreeRTOS keeps the first configMAX_TASK_NAME_LEN - 1 characters of a name
+    strlcpy(name, "Tanmatsu coprocessor interrupt task", sizeof(name));
+    key_task = xTaskGetHandle(name);
+    if (key_task != NULL) {
+        vTaskPrioritySet(key_task, 7);
+    } else {
+        ESP_LOGE(TAG, "No task \"%s\": keys can get lost", name);
+    }
+    vTaskPrioritySet(xTimerGetTimerDaemonTaskHandle(), 7);
+}
+
 // Every 10 s, also while a level loads or when the engine hangs.
 static void heartbeat_task(void* arg) {
     (void)arg;
@@ -197,6 +218,17 @@ static void heartbeat_task(void* arg) {
                  (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.psram_block, (unsigned)m.internal_free,
                  (unsigned)m.internal_lowest, (unsigned)m.internal_block, (unsigned)m.stack_left,
                  stack_internal ? "internal RAM" : "PSRAM");
+        // This build has no controls yet: the events are only counted, to see that they come in while both cores work
+        QueueHandle_t     events = NULL;
+        bsp_input_event_t event;
+        unsigned          n = 0;
+        if (bsp_input_get_queue(&events) == ESP_OK) {
+            while (xQueueReceive(events, &event, 0) == pdTRUE) {
+                n++;
+            }
+        }
+        ESP_LOGI(TAG, "%u key events in 10 s (the queue holds 32), keyboard task has priority %u", n,
+                 key_task != NULL ? (unsigned)uxTaskPriorityGet(key_task) : 0u);
         tpk_sdlog_sync();
     }
 }
@@ -258,7 +290,9 @@ static unsigned internal_stack_kb(void) {
 
 void d3_tanmatsu_start(void) {
     heap_caps_register_failed_alloc_callback(alloc_failed);
-    xTaskCreatePinnedToCore(heartbeat_task, "d3-heartbeat", 5120, NULL, 2, NULL, 1);
+    raise_key_tasks();
+    // Above the drawing (4), which can fill core 1
+    xTaskCreatePinnedToCore(heartbeat_task, "d3-heartbeat", 5120, NULL, 5, NULL, 1);
     tpk_crashlog_watch();
     const unsigned kb = internal_stack_kb();
     if (kb && xTaskCreatePinnedToCoreWithCaps(game_main, "d3-game", kb * 1024, NULL, 5, NULL, 0,

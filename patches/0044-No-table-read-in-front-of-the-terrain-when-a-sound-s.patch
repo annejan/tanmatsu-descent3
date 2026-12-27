@@ -1,0 +1,37 @@
+From 1e7bb77c8b4c96fa95e88409dd996ce5ed0770d0 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 23:09:45 +0100
+Subject: [PATCH 44/45] No table read in front of the terrain when a sound
+ starts without a listener
+
+exit() inside a level frees all objects with their scripts attached. The super
+trooper's script then destroys its other half, with a sound, after the player's
+object has gone: its room is -1, and BOA_INDEX() read a byte in front of
+Terrain_seg. Such a sound is not audible.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ sndlib/hlsoundlib.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/sndlib/hlsoundlib.cpp b/sndlib/hlsoundlib.cpp
+index 4700b50..c396f82 100644
+--- a/sndlib/hlsoundlib.cpp
++++ b/sndlib/hlsoundlib.cpp
+@@ -919,6 +919,13 @@ bool hlsSystem::ComputePlayInfo(int sound_obj_index, vector *virtual_pos, vector
+   if (sound_seg == -1)
+     return false;
+ 
++  // The listener is in no room when all objects are freed with their scripts still attached: exit() in a level. A
++  // script (the super trooper's) then blows up another object, with a sound, after the player's object has gone.
++  if (Viewer_object->roomnum == -1) {
++    LOG_WARNING.printf("A sound while the listener is in no room");
++    return false;
++  }
++
+   sound_seg = BOA_INDEX(sound_seg);
+   ear_seg = BOA_INDEX(Viewer_object->roomnum);
+   if (!BOA_IsSoundAudible(sound_seg, ear_seg))
+-- 
+2.98.0
+

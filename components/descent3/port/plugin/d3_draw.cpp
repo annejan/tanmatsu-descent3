@@ -25,6 +25,7 @@
 
 #include "bitmap.h"
 #include "d3_draw.h"
+#include "d3_mix.h"
 #include "d3_host.h"
 #include "d3_parts.h"
 #include "d3_raster.h"
@@ -289,7 +290,8 @@ template <int WAY> int64_t draw(const List &list, Counts &n, int64_t &copy) {
 // ---- the new renderer ----
 RList soft[2];
 RBand bands[2];
-int soft_w = W, soft_h = H, soft_next, soft_done;
+int soft_w = W, soft_h = H;
+int *soft_next; // the band that nobody has taken yet; both cores count it, so in internal memory
 bool soft_running;
 int64_t soft_us[2];
 const RList *soft_job;
@@ -299,12 +301,16 @@ uint64_t soft_ticks;
 void soft_bands(int core) {
   const int64_t start = d3_host_us();
   const int all = (soft_h + R_BAND - 1) / R_BAND;
-  for (int i; (i = __atomic_fetch_add(&soft_next, 1, __ATOMIC_ACQ_REL)) < all;) {
+  for (int i; (i = __atomic_fetch_add(soft_next, 1, __ATOMIC_ACQ_REL)) < all;) {
     RBand &b = bands[core];
     const int y0 = i * R_BAND;
+    if (core) // the sound before the picture: the game may wait for it
+      d3_mix_help();
     r_band(*soft_job, b, y0, soft_w, soft_h);
     r_copy(picture + y0 * soft_w, b.color, soft_w * std::min(R_BAND, soft_h - y0));
   }
+  if (core)
+    d3_mix_help();
   soft_us[core] = d3_host_us() - start;
 }
 void soft_other(void *) { soft_bands(1); }
@@ -323,6 +329,8 @@ bool soft_start() {
     if (!l.poly || !l.rows || !l.edge)
       return false;
   }
+  if (!(soft_next = (int *)d3_host_fast_memory(sizeof *soft_next)))
+    return false;
   for (RBand &b : bands) {
     b.color = (uint16_t *)d3_host_fast_memory(soft_w * R_BAND * sizeof(uint16_t));
     b.depth = (int32_t *)d3_host_fast_memory(soft_w * R_BAND * sizeof(int32_t));
@@ -392,7 +400,7 @@ void soft_flip() {
   if (frame && !alone_before && way != 6)
     soft_show();
   soft_us[0] = soft_us[1] = 0;
-  soft_next = 0;
+  *soft_next = 0;
   soft_job = &l;
   const uint32_t t0 = d3_ticks();
   if (alone) {
@@ -403,9 +411,9 @@ void soft_flip() {
   }
   const uint32_t t1 = d3_ticks();
   if (f) {
-    fprintf(f, "Q %d polys %d edges %d lost %d add %u | %s %d %d %d wall %d", frame, l.polys, l.edges, l.lost,
+    fprintf(f, "Q %d polys %d edges %d lost %d add %u | %s %d %d %d wall %d mix %u", frame, l.polys, l.edges, l.lost,
             (unsigned)(soft_ticks / d3_ticks_per_us()), alone ? "alone" : "both", alone ? (int)soft_us[0] : (int)us0,
-            alone ? 0 : (int)us1, (int)waited, wall);
+            alone ? 0 : (int)us1, (int)waited, wall, (unsigned)d3_mix_us());
 #ifndef __riscv
     const RCounts &a = bands[0].n, &b = bands[1].n;
     fprintf(f, " | visible %u hidden %u keyed %u blended %u spans %u pieces %u bandpolys %u ki %u", a.visible + b.visible,

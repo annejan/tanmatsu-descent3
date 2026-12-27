@@ -22,6 +22,7 @@
 #include "dedicated_server.h"
 #include "descent.h"
 #include "d3_draw.h"
+#include "d3_mix.h"
 #include "d3_host.h"
 #include "d3_parts.h"
 #include "init.h"
@@ -274,6 +275,10 @@ void scout_phase(const char *name) {
 
 void d3_files_open_at_exit(); // cfile.cpp
 void scout_exit() {
+  d3_mix_finish();
+#ifndef __riscv
+  say("sound: hash of the run %08x", (unsigned)d3_mix_hash());
+#endif
   d3_files_open_at_exit();
   scout_phase("exit");
   if (frames_file)
@@ -352,9 +357,9 @@ void scout_game_frame(void (*frame)()) {
   const int64_t t0 = d3_host_us();
   // Sound for as much time as the frame stands for
   static int owed;
-  for (owed += step ? step : 16; owed >= 16; owed -= 16)
-    if (scout_audio_hook)
-      scout_audio_hook();
+  owed += step ? step : 16;
+  d3_mix_frame(owed / 16);
+  owed %= 16;
   frame();
   const int64_t t1 = d3_host_us();
 #ifndef __riscv

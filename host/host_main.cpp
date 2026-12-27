@@ -134,6 +134,8 @@ void d3_host_picture(const uint16_t *p, int w, int h, int number) {
 }
 void d3_host_exit(int code) {
   fflush(nullptr);
+  if (getenv("D3_ATEXIT")) // the engine's own exit handlers too, which the badge does not run
+    exit(code);
   _exit(code);
 }
 void d3_host_memory(d3_host_memory_t *m) {

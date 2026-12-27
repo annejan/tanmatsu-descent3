@@ -1,0 +1,497 @@
+From 103cda060109b55e59c51874994f3a368f2df190 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 23:09:45 +0100
+Subject: [PATCH 45/45] The mixer can note the pieces of sounds for another
+ thread
+
+StreamMixer() moves all sounds on as before; with m_later set it notes what to
+add up, and Mix_later_run() does that while the game goes on. Pieces of streams
+are copied, and Sound_before_free is called before samples go. The game's state
+and the sound itself are the same in both ways.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp |   2 +
+ sndlib/mixer.cpp          | 313 ++++++++++++++++++++++----------------
+ sndlib/mixer.h            |  25 +++
+ sndlib/sdlsound.cpp       |   8 +-
+ sndlib/soundload.cpp      |   2 +
+ sndlib/ssl_lib.h          |   2 +
+ 6 files changed, 222 insertions(+), 130 deletions(-)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 542fc29..fc5c245 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1815,6 +1815,8 @@ void FlushDataCache() {
+     {
+       soundsfreed++;
+       int index = Sounds[i].sample_index;
++      if (Sound_before_free)
++        Sound_before_free();
+       if (SoundFiles[index].sample_16bit) {
+         mem_free(SoundFiles[index].sample_16bit);
+         SoundFiles[index].sample_16bit = nullptr;
+diff --git a/sndlib/mixer.cpp b/sndlib/mixer.cpp
+index 551ee23..f104697 100644
+--- a/sndlib/mixer.cpp
++++ b/sndlib/mixer.cpp
+@@ -100,10 +100,184 @@ void software_mixer::DoFrame(void) {
+   m_primary_buffer->Write(m_buffer, amount);
+ }
+ 
++void (*Sound_before_free)() = nullptr;
++software_mixer *Mixer_in_use = nullptr;
++
++// Adds one piece of a sound to the sum
++static void MixOne(const mix_piece &p, int16_t *mixer_buffer16) {
++  int i;
++  int samples_played = p.samples_played;
++  const int num_write = p.num_write, skip_interval = p.skip_interval;
++  [[maybe_unused]] const int num_samples = num_write;
++  const bool f_mono = p.mono;
++  int16_t *const sample_16bit = p.sample_16bit;
++  uint8_t *const sample_8bit = p.sample_8bit;
++  const float l_volume = p.left_volume, r_volume = p.right_volume;
++
++  // Mix at 16 bits per sample
++  if (skip_interval == 0) {
++    int16_t *cur_sample_16bit = sample_16bit;
++    uint8_t *cur_sample_8bit = sample_8bit;
++
++    if (f_mono) {
++      if (sample_8bit) {
++        cur_sample_8bit += samples_played;
++        opti_8m_mix(cur_sample_8bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
++      } else {
++        cur_sample_16bit += samples_played;
++        opti_16m_mix(cur_sample_16bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
++      }
++    } else {
++      if (sample_8bit) {
++        cur_sample_8bit += (samples_played << 1);
++        opti_8s_mix(cur_sample_8bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
++      } else {
++        cur_sample_16bit += (samples_played << 1);
++        opti_16s_mix(cur_sample_16bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
++      }
++    }
++  } else
++  // Account for lower-sampling rate
++  {
++    if (skip_interval == 1) {
++      for (i = 0; i < (num_write << 1); i += 2) {
++        int sample;
++
++        if (sample_16bit) {
++          if (samples_played & 0x0001) {
++            sample = ((int)sample_16bit[samples_played ^ 0x0001] + (int)sample_16bit[samples_played + 1]) >> 1;
++          } else
++            sample = sample_16bit[samples_played];
++        } else {
++          // Can't left-shift negative values without UB,
++          // so we'll use multiply to the same effect.
++          if (samples_played & 0x0001) {
++            // Notes: (<<7) is from a (<<8) - (>>1)
++            // Notes: (-256) is from (-128) + (-128)
++            sample = (sample_8bit[samples_played ^ 0x0001] - 128 +
++                      sample_8bit[samples_played + 1] - 128) * 0x80;
++          } else
++            sample = (sample_8bit[samples_played] - 128) * 0x100;
++        }
++
++        samples_played++;
++
++        ASSERT(i >= 0 && (i + 1 < num_samples * 2));
++
++        int l_sample = mixer_buffer16[i] + (sample * l_volume);
++        int r_sample = mixer_buffer16[i + 1] + (sample * r_volume);
++
++        if (l_sample < -32767)
++          l_sample = -32767;
++        if (l_sample > 32767)
++          l_sample = 32767;
++        if (r_sample < -32767)
++          r_sample = -32767;
++        if (r_sample > 32767)
++          r_sample = 32767;
++
++        mixer_buffer16[i] = (int16_t)l_sample;
++        mixer_buffer16[i + 1] = (int16_t)r_sample;
++      }
++    } else {
++      for (i = 0; i < (num_write << 1); i += 2) {
++        int sample;
++        const int mod_pos = samples_played % 4;
++
++        if (sample_16bit) {
++          switch (mod_pos) {
++          case 0:
++            sample = sample_16bit[samples_played];
++            break;
++          case 1:
++            sample = (sample_16bit[samples_played - 1] * 3 + sample_16bit[samples_played + 3]) >> 2;
++            break;
++          case 2:
++            sample = (sample_16bit[samples_played - 2] + sample_16bit[samples_played + 2]) >> 1;
++            break;
++          case 3:
++            sample = (sample_16bit[samples_played - 3] + sample_16bit[samples_played + 1] * 3) >> 2;
++            break;
++          }
++        } else {
++          switch (mod_pos) {
++          case 0:
++            sample = (sample_8bit[samples_played] - 128) * 0x100;
++            break;
++          case 1:
++            sample = ((sample_8bit[samples_played - 1] - 128) * 0x100 * 3 +
++                      (sample_8bit[samples_played + 3] - 128) * 0x100) >>
++                     2;
++            break;
++          case 2:
++            sample = ((sample_8bit[samples_played - 2] - 128) * 0x100 +
++                      (sample_8bit[samples_played + 2] - 128) * 0x100) >>
++                     1;
++            break;
++          case 3:
++            sample = (((sample_8bit[samples_played - 3] - 128) * 0x100) +
++                      ((sample_8bit[samples_played + 1] - 128) * 0x100) * 3) >>
++                     2;
++            break;
++          }
++        }
++
++        samples_played++;
++
++        ASSERT(i >= 0 && (i + 1 < num_samples * 2));
++
++        int l_sample = mixer_buffer16[i] + (sample * l_volume);
++        int r_sample = mixer_buffer16[i + 1] + (sample * r_volume);
++
++        if (l_sample < -32767)
++          l_sample = -32767;
++        if (l_sample > 32767)
++          l_sample = 32767;
++        if (r_sample < -32767)
++          r_sample = -32767;
++        if (r_sample > 32767)
++          r_sample = 32767;
++
++        mixer_buffer16[i] = (int16_t)l_sample;
++        mixer_buffer16[i + 1] = (int16_t)r_sample;
++      }
++    }
++  }
++}
++
++// The game goes on as if the piece was mixed. A sample stays in memory until Sound_before_free was called; the buffer of
++// a stream is filled again soon, so its piece is copied.
++void software_mixer::Later(const mix_piece &p, bool stream) {
++  mix_later &l = *m_later;
++  mix_piece q = p;
++  q.place += l.base;
++  if (stream) {
++    const int channels = p.mono ? 1 : 2, first = p.samples_played & ~3; // MixOne() reads up to 3 samples around one
++    const int bytes = (p.samples_played - first + p.num_write + (p.skip_interval ? 3 : 0)) * channels *
++                      (p.sample_16bit ? 2 : 1);
++    const size_t at = (l.copies.size() + 1) & ~(size_t)1;
++    const uint8_t *from = p.sample_16bit ? (const uint8_t *)(p.sample_16bit + first * channels) : p.sample_8bit + first * channels;
++    l.copies.resize(at);
++    l.copies.insert(l.copies.end(), from, from + bytes);
++    q.samples_played -= first;
++    q.copy = (int)at;
++  }
++  l.pieces.push_back(q);
++}
++
++void Mix_later_run(const mix_later &l, int16_t *out) {
++  for (mix_piece p : l.pieces) {
++    if (p.copy >= 0 && p.sample_16bit)
++      p.sample_16bit = (int16_t *)(l.copies.data() + p.copy);
++    else if (p.copy >= 0)
++      p.sample_8bit = (uint8_t *)(l.copies.data() + p.copy);
++    MixOne(p, out + p.place);
++  }
++}
++
+ // The actual mixer code that sum's the sounds on each channel and does all the actual
+ // mixing and effects (writes data to the locked primary buffer)
+ void software_mixer::StreamMixer(char *ptr, int len) {
+-  int i;
+   int16_t *mixer_buffer16 = (int16_t *)ptr;
+   int current_slot = 0;
+   bool f_loop;
+@@ -127,7 +301,8 @@ void software_mixer::StreamMixer(char *ptr, int len) {
+     return;
+   }
+ 
+-  memset((char *)ptr, 0, len);
++  if (!m_later)
++    memset((char *)ptr, 0, len);
+ 
+   // Mix the sound slots
+   while (current_slot < (*m_max_sounds_available)) {
+@@ -288,134 +463,14 @@ void software_mixer::StreamMixer(char *ptr, int len) {
+         goto done;
+       }
+ 
+-      // Mix at 16 bits per sample
+-      if (skip_interval == 0) {
+-        int16_t *cur_sample_16bit = sample_16bit;
+-        uint8_t *cur_sample_8bit = sample_8bit;
+-
+-        if (f_mono) {
+-          if (sample_8bit) {
+-            cur_sample_8bit += samples_played;
+-            opti_8m_mix(cur_sample_8bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
+-          } else {
+-            cur_sample_16bit += samples_played;
+-            opti_16m_mix(cur_sample_16bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
+-          }
+-        } else {
+-          if (sample_8bit) {
+-            cur_sample_8bit += (samples_played << 1);
+-            opti_8s_mix(cur_sample_8bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
+-          } else {
+-            cur_sample_16bit += (samples_played << 1);
+-            opti_16s_mix(cur_sample_16bit, num_write, samples_played, mixer_buffer16, l_volume, r_volume);
+-          }
+-        }
+-      } else
+-      // Account for lower-sampling rate
+       {
+-        if (skip_interval == 1) {
+-          for (i = 0; i < (num_write << 1); i += 2) {
+-            int sample;
+-
+-            if (sample_16bit) {
+-              if (samples_played & 0x0001) {
+-                sample = ((int)sample_16bit[samples_played ^ 0x0001] + (int)sample_16bit[samples_played + 1]) >> 1;
+-              } else
+-                sample = sample_16bit[samples_played];
+-            } else {
+-              // Can't left-shift negative values without UB,
+-              // so we'll use multiply to the same effect.
+-              if (samples_played & 0x0001) {
+-                // Notes: (<<7) is from a (<<8) - (>>1)
+-                // Notes: (-256) is from (-128) + (-128)
+-                sample = (sample_8bit[samples_played ^ 0x0001] - 128 +
+-                          sample_8bit[samples_played + 1] - 128) * 0x80;
+-              } else
+-                sample = (sample_8bit[samples_played] - 128) * 0x100;
+-            }
+-
+-            samples_played++;
+-
+-            ASSERT(i >= 0 && (i + 1 < num_samples * 2));
+-
+-            int l_sample = mixer_buffer16[i] + (sample * l_volume);
+-            int r_sample = mixer_buffer16[i + 1] + (sample * r_volume);
+-
+-            if (l_sample < -32767)
+-              l_sample = -32767;
+-            if (l_sample > 32767)
+-              l_sample = 32767;
+-            if (r_sample < -32767)
+-              r_sample = -32767;
+-            if (r_sample > 32767)
+-              r_sample = 32767;
+-
+-            mixer_buffer16[i] = (int16_t)l_sample;
+-            mixer_buffer16[i + 1] = (int16_t)r_sample;
+-          }
+-        } else {
+-          for (i = 0; i < (num_write << 1); i += 2) {
+-            int sample;
+-            const int mod_pos = samples_played % 4;
+-
+-            if (sample_16bit) {
+-              switch (mod_pos) {
+-              case 0:
+-                sample = sample_16bit[samples_played];
+-                break;
+-              case 1:
+-                sample = (sample_16bit[samples_played - 1] * 3 + sample_16bit[samples_played + 3]) >> 2;
+-                break;
+-              case 2:
+-                sample = (sample_16bit[samples_played - 2] + sample_16bit[samples_played + 2]) >> 1;
+-                break;
+-              case 3:
+-                sample = (sample_16bit[samples_played - 3] + sample_16bit[samples_played + 1] * 3) >> 2;
+-                break;
+-              }
+-            } else {
+-              switch (mod_pos) {
+-              case 0:
+-                sample = (sample_8bit[samples_played] - 128) * 0x100;
+-                break;
+-              case 1:
+-                sample = ((sample_8bit[samples_played - 1] - 128) * 0x100 * 3 +
+-                          (sample_8bit[samples_played + 3] - 128) * 0x100) >>
+-                         2;
+-                break;
+-              case 2:
+-                sample = ((sample_8bit[samples_played - 2] - 128) * 0x100 +
+-                          (sample_8bit[samples_played + 2] - 128) * 0x100) >>
+-                         1;
+-                break;
+-              case 3:
+-                sample = (((sample_8bit[samples_played - 3] - 128) * 0x100) +
+-                          ((sample_8bit[samples_played + 1] - 128) * 0x100) * 3) >>
+-                         2;
+-                break;
+-              }
+-            }
+-
+-            samples_played++;
+-
+-            ASSERT(i >= 0 && (i + 1 < num_samples * 2));
+-
+-            int l_sample = mixer_buffer16[i] + (sample * l_volume);
+-            int r_sample = mixer_buffer16[i + 1] + (sample * r_volume);
+-
+-            if (l_sample < -32767)
+-              l_sample = -32767;
+-            if (l_sample > 32767)
+-              l_sample = 32767;
+-            if (r_sample < -32767)
+-              r_sample = -32767;
+-            if (r_sample > 32767)
+-              r_sample = 32767;
+-
+-            mixer_buffer16[i] = (int16_t)l_sample;
+-            mixer_buffer16[i + 1] = (int16_t)r_sample;
+-          }
+-        }
++        const mix_piece piece = {sample_16bit, sample_8bit, samples_played, num_write, skip_interval,
++                                 (int)(mixer_buffer16 - (int16_t *)ptr), l_volume, r_volume, f_mono};
++        if (m_later)
++          Later(piece, (cur_buf->m_status & SSF_PLAY_STREAMING) != 0);
++        else
++          MixOne(piece, mixer_buffer16);
++        samples_played += num_write;
+       }
+ 
+     stream_done:
+diff --git a/sndlib/mixer.h b/sndlib/mixer.h
+index 39a80bf..790c47d 100644
+--- a/sndlib/mixer.h
++++ b/sndlib/mixer.h
+@@ -19,6 +19,8 @@
+ #ifndef __SOUND_MIXER_H______
+ #define __SOUND_MIXER_H______
+ 
++#include <vector>
++
+ #include "ssl_lib.h"
+ 
+ class sound_buffer {
+@@ -89,8 +91,30 @@ struct tMixerInit {
+   llsSystem *ll_sound_ptr;
+ };
+ 
++class software_mixer;
++// A piece of one sound that is added to the sum. "Later": StreamMixer() moves all sounds on and only notes the pieces;
++// Mix_later_run() adds them, on another thread, while the game goes on. The game is the same either way.
++struct mix_piece {
++  int16_t *sample_16bit;
++  uint8_t *sample_8bit;
++  int samples_played, num_write, skip_interval;
++  int place; // in the sum, in numbers of 16 bits
++  float left_volume, right_volume;
++  bool mono;
++  int copy = -1; // place in mix_later::copies
++};
++struct mix_later {
++  std::vector<mix_piece> pieces;
++  std::vector<uint8_t> copies; // of stream buffers
++  int base = 0;                // where the sum of this call of StreamMixer() starts
++};
++void Mix_later_run(const mix_later &l, int16_t *out); // out: zeros
++extern software_mixer *Mixer_in_use; // of the running sound system
++
+ class software_mixer {
+ public:
++  mix_later *m_later = nullptr;
++
+   software_mixer();
+   ~software_mixer();
+ 
+@@ -102,6 +126,7 @@ public:
+   void StreamMixer(char *ptr, int len);
+ 
+ private:
++  void Later(const mix_piece &p, bool stream);
+   llsSystem *m_ll_sound_ptr;
+   bool m_init;
+   sound_buffer *m_primary_buffer;
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index c735e05..4ff65d6 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -100,7 +100,7 @@ int lnxsound::InitSoundLib(char mixer_type, oeApplication *sos, uint8_t max_soun
+   this->sound_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, scout_on() ? nullptr : StreamAudio, &m_mixer);
+   if (scout_on()) { // the mixer runs in the game thread, one frame at a time, so that two runs are the same
+     static software_mixer *mx;
+-    mx = &m_mixer;
++    mx = Mixer_in_use = &m_mixer;
+     scout_audio_hook = [] {
+       D3_PART(P_MIXER);
+       static char buf[SOUNDLIB_SAMPLE_RATE * 16 / 1000 * SOUNDLIB_CHANNELS * 2];
+@@ -173,6 +173,8 @@ bool lnxsound::SetSoundQuality(char quality) {
+       int j = Sounds[i].sample_index;
+ 
+       if (SoundFiles[j].sample_8bit && m_sound_quality == SQT_HIGH) {
++        if (Sound_before_free)
++          Sound_before_free();
+         mem_free(SoundFiles[j].sample_8bit);
+         SoundFiles[j].sample_8bit = nullptr;
+ 
+@@ -190,6 +192,8 @@ bool lnxsound::SetSoundQuality(char quality) {
+           SoundFiles[j].sample_8bit[count] = (uint8_t)((((int)SoundFiles[j].sample_16bit[count]) + 32767) >> 8);
+         }
+ 
++        if (Sound_before_free)
++          Sound_before_free();
+         mem_free(SoundFiles[j].sample_16bit);
+         SoundFiles[j].sample_16bit = nullptr;
+       }
+@@ -643,6 +647,8 @@ void lnxsound::SoundStoreTrim(int keep) {
+         best = i;
+     if (best < 0)
+       return;
++    if (Sound_before_free)
++      Sound_before_free();
+     total -= SoundStoreSize(SoundFiles[best]);
+     if (SoundFiles[best].sample_16bit)
+       mem_free(SoundFiles[best].sample_16bit);
+diff --git a/sndlib/soundload.cpp b/sndlib/soundload.cpp
+index 31da64f..9d38714 100644
+--- a/sndlib/soundload.cpp
++++ b/sndlib/soundload.cpp
+@@ -324,6 +324,8 @@ void FreeSoundFile(int n) {
+ 
+   SoundFiles[n].used = 0;
+   SoundFiles[n].name[0] = 0;
++  if (Sound_before_free)
++    Sound_before_free();
+   if (SoundFiles[n].sample_8bit) {
+     mem_free(SoundFiles[n].sample_8bit);
+     SoundFiles[n].sample_8bit = nullptr;
+diff --git a/sndlib/ssl_lib.h b/sndlib/ssl_lib.h
+index a16920c..61c865f 100644
+--- a/sndlib/ssl_lib.h
++++ b/sndlib/ssl_lib.h
+@@ -465,6 +465,8 @@ struct t3dEnvironmentToggles {
+ 
+ class llsGeometry;
+ 
++extern void (*Sound_before_free)(); // called before samples go: another thread may still mix them (mixer.h)
++
+ class llsSystem {
+ protected:
+   llsGeometry *m_geometry; // geometry object.
+-- 
+2.98.0
+

@@ -70,6 +70,7 @@ for l in 1 8; do
         draw=5; [ $way != turns ] || draw=7
         { settings $l 8 60 5 | sed 's/^D3SCOUT_PLAN=.*/D3SCOUT_PLAN=wait:20,fly:500:60,exit/'
           echo D3_DRAW=$draw; echo D3_DRAW_FROM=$from; echo D3_SHOW=1; echo D3SCOUT_HASH=10; echo D3_DRAW_PICS=100
+          [ $way = turns ] || echo D3_MIX=1 # the sound on core 1; the states must be those of turns
           [ $way != small ] || { echo D3_DRAW_W=320; echo D3_DRAW_H=192; }; } > work/slot/d3run-$l-$way.txt
     done
 done
