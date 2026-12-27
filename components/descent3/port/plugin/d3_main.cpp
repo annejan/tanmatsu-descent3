@@ -21,6 +21,7 @@
 #include "ddio.h"
 #include "dedicated_server.h"
 #include "descent.h"
+#include "d3_draw.h"
 #include "d3_host.h"
 #include "d3_parts.h"
 #include "init.h"
@@ -299,6 +300,7 @@ void d3_share_memory(bool level_loads) {
     share_due = true;
   } else {
     share_due = false;
+    d3_draw_prepare();
     // free at all times, and what play itself takes on top of the level: 1.3 MB in level 8
     static const int keep = (getenv("D3_KEEP_FREE") ? atoi(getenv("D3_KEEP_FREE")) : 4000) * 1000 + 1300000;
     d3_host_memory_t m;

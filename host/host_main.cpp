@@ -113,6 +113,14 @@ void d3_host_other_core_start(void (*work)(void *), void *arg) {
   pthread_create(&other_core, nullptr, other_main, nullptr);
 }
 void d3_host_other_core_wait(void) { pthread_join(other_core, nullptr); }
+bool d3_host_panel(uint16_t **buffers, int n, int w, int h, bool) {
+  for (int i = 0; i < n; i++)
+    if (!(buffers[i] = (uint16_t *)calloc(w * h, 2)))
+      return false;
+  return true;
+}
+void d3_host_show(const uint16_t *) {}
+bool d3_host_picture_busy(const uint16_t *) { return false; }
 void d3_host_picture(const uint16_t *p, int w, int h, int number) {
   char name[300];
   snprintf(name, sizeof name, "%s/pic%05d.ppm", dir, number);

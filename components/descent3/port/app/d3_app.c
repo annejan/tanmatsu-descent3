@@ -22,6 +22,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "tpk_crashlog.h"
+#include "tpk_display.h"
 #include "tpk_profiler.h"
 #include "tpk_sdlog.h"
 #include "unpack.h"
@@ -94,7 +95,8 @@ static void fatal(const char* message);
 
 // ---- the drawing test (plugin/d3_draw.cpp) ----
 void* d3_host_fast_memory(size_t n) {
-    return heap_caps_calloc(1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // At a cache line: the vector instructions load and store at multiples of 16 only
+    return heap_caps_aligned_calloc(64, 1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 static TaskHandle_t      other_task;
 static SemaphoreHandle_t other_done;
@@ -122,8 +124,32 @@ void d3_host_other_core_start(void (*work)(void*), void* arg) {
 void d3_host_other_core_wait(void) {
     xSemaphoreTake(other_done, portMAX_DELAY);
 }
+static bool panel_on;
+bool d3_host_panel(uint16_t** buffers, int n, int w, int h, bool show) {
+    for (int i = 0; i < n; i++) {
+        if ((buffers[i] = tpk_display_alloc_buffer(w, h)) == NULL) {
+            return false;
+        }
+    }
+    if (show) {
+        const esp_err_t e = tpk_display_init(w, h);
+        ESP_LOGI(TAG, "Pictures of %d x %d on the panel: %s", w, h, esp_err_to_name(e));
+        panel_on = e == ESP_OK;
+    }
+    return true;
+}
+void d3_host_show(const uint16_t* rgb565) {
+    if (panel_on) {
+        tpk_display_present_async(rgb565);
+    }
+}
+bool d3_host_picture_busy(const uint16_t* rgb565) {
+    return panel_on && tpk_display_picture_busy(rgb565);
+}
 void d3_host_picture(const uint16_t* rgb565, int w, int h, int number) {
-    (void)rgb565, (void)w, (void)h, (void)number;
+    char path[64];
+    snprintf(path, sizeof(path), D3_GAME_DIR "/pic%05d.565", number);
+    tpk_display_dump_picture(path, rgb565, w, h, 0, false);
 }
 
 void d3_host_io(char mark) {
@@ -133,6 +159,9 @@ void d3_host_io(char mark) {
                                     : TPK_PROFILER_IO_NONE;
 }
 void d3_host_status(const char* line) {
+    if (panel_on) {  // the panel has the game's pictures
+        return;
+    }
     d3_screen_show(line, "Goes back to the launcher by itself");
     d3_screen_end();
 }
@@ -268,6 +297,13 @@ void d3_tanmatsu_quit(void) {
         esp_timer_start_once(timer, QUIT_TIMEOUT_US);
     }
     tpk_sdlog_flush();
+    if (panel_on) {
+        tpk_display_stats_t t;
+        tpk_display_get_stats(&t);
+        ESP_LOGI(TAG, "The panel showed %u pictures, %u were replaced by a newer one, %u waits without a signal",
+                 (unsigned)t.presented, (unsigned)t.replaced, (unsigned)t.signal_timeouts);
+        tpk_display_present_wait_ms(500);
+    }
     d3_host_profile(false);
     if (game_task != NULL && game_task != xTaskGetCurrentTaskHandle()) {
         vTaskSuspend(game_task);

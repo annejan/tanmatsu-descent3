@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "bitmap.h"
 #include "d3_draw.h"
 #include "d3_host.h"
 #include "d3_parts.h"
@@ -292,6 +293,7 @@ int soft_w = W, soft_h = H, soft_next, soft_done;
 bool soft_running;
 int64_t soft_us[2];
 const RList *soft_job;
+uint16_t *pictures[3]; // one is drawn, one may wait for the panel, one may be read by it
 uint64_t soft_ticks;
 
 void soft_bands(int core) {
@@ -301,12 +303,13 @@ void soft_bands(int core) {
     RBand &b = bands[core];
     const int y0 = i * R_BAND;
     r_band(*soft_job, b, y0, soft_w, soft_h);
-    memcpy(picture + y0 * soft_w, b.color, soft_w * std::min(R_BAND, soft_h - y0) * sizeof(uint16_t));
+    r_copy(picture + y0 * soft_w, b.color, soft_w * std::min(R_BAND, soft_h - y0));
   }
   soft_us[core] = d3_host_us() - start;
 }
 void soft_other(void *) { soft_bands(1); }
 
+void pixels_go(const uint16_t *pixels);
 bool soft_start() {
   const auto number = [](const char *name, int most) {
     const char *s = getenv(name);
@@ -327,10 +330,14 @@ bool soft_start() {
     if (!b.color || !b.depth || !b.bare)
       return false;
   }
+  if (!d3_host_panel(pictures, 3, soft_w, soft_h, getenv("D3_SHOW") && atoi(getenv("D3_SHOW"))))
+    return false;
+  picture = pictures[0];
   char line[100];
   snprintf(line, sizeof line, "renderer: %d x %d, %u kB; vector rows that differ from C: %u", soft_w, soft_h,
            (unsigned)(2 * (R_MAX_POLYS * (sizeof(RPoly) + sizeof(RRows)) + R_MAX_VERTS * sizeof(REdge)) / 1000), r_test_vectors(picture));
   d3_host_log(line);
+  Bitmap_before_free = pixels_go;
   return true;
 }
 
@@ -345,6 +352,27 @@ int64_t soft_finish() {
   return d3_host_us() - c;
 }
 
+// Pixels go: core 1 may read them for the picture before, and the list that is being made may ask for them
+void pixels_go(const uint16_t *pixels) {
+  soft_finish();
+  RList &l = soft[filling];
+  if (pixels)
+    for (int i = 0; i < l.polys; i++) {
+      if (l.poly[i].tex == pixels)
+        l.poly[i].tex = nullptr;
+      if (l.poly[i].lm == pixels)
+        l.poly[i].lm = nullptr;
+    }
+}
+
+void soft_show() {
+  d3_host_show(picture);
+  while (d3_host_picture_busy(picture)) { // three pictures: the next or the one after it is free
+    static int now;
+    picture = pictures[now = (now + 1) % 3];
+  }
+}
+
 void soft_flip() {
   static int frame;
   static const int stride = getenv("D3_DRAW_PICS") ? atoi(getenv("D3_DRAW_PICS")) : 0;
@@ -357,6 +385,12 @@ void soft_flip() {
   const int64_t us0 = soft_us[0], us1 = soft_us[1];
   if (way != 6 && stride && frame && frame % stride == 1 && !alone_before)
     d3_host_picture(picture, soft_w, soft_h, frame - 1);
+  static int64_t flip_before;
+  const int64_t now = d3_host_us();
+  const int wall = flip_before ? (int)(now - flip_before) : 0;
+  flip_before = now;
+  if (frame && !alone_before && way != 6)
+    soft_show();
   soft_us[0] = soft_us[1] = 0;
   soft_next = 0;
   soft_job = &l;
@@ -365,12 +399,13 @@ void soft_flip() {
     soft_bands(0);
     if (stride && frame % stride == 0)
       d3_host_picture(picture, soft_w, soft_h, frame);
+    soft_show();
   }
   const uint32_t t1 = d3_ticks();
   if (f) {
-    fprintf(f, "Q %d polys %d edges %d lost %d add %u | %s %d %d %d", frame, l.polys, l.edges, l.lost,
+    fprintf(f, "Q %d polys %d edges %d lost %d add %u | %s %d %d %d wall %d", frame, l.polys, l.edges, l.lost,
             (unsigned)(soft_ticks / d3_ticks_per_us()), alone ? "alone" : "both", alone ? (int)soft_us[0] : (int)us0,
-            alone ? 0 : (int)us1, (int)waited);
+            alone ? 0 : (int)us1, (int)waited, wall);
 #ifndef __riscv
     const RCounts &a = bands[0].n, &b = bands[1].n;
     fprintf(f, " | visible %u hidden %u keyed %u blended %u spans %u pieces %u bandpolys %u ki %u", a.visible + b.visible,
@@ -405,6 +440,30 @@ void soft_flip() {
 void on_other_core(void *list) { other_us = draw<RGB>(*(List *)list, counts, copy_us); }
 } // namespace
 
+// The buffers, before the stores take what memory is left
+void d3_draw_prepare() {
+  if (way >= 0)
+    return;
+  way = getenv("D3_DRAW") ? atoi(getenv("D3_DRAW")) : 0;
+  if (way >= 5) {
+    if (!soft_start()) {
+      d3_host_log("draw test: no memory");
+      way = 0;
+    }
+  } else if (way) {
+    for (int i = 0; i < (way > 1 ? 2 : 1); i++)
+      lists[i] = {(Poly *)malloc(MAX_POLYS * sizeof(Poly)), (D3DrawVert *)malloc(MAX_VERTS * sizeof(D3DrawVert)), 0, 0, 0};
+    picture = (uint16_t *)malloc(W * H * 2);
+    band_color = (uint16_t *)d3_host_fast_memory(W * BAND * sizeof(uint16_t));
+    band_depth = (float *)d3_host_fast_memory(W * BAND * sizeof(float));
+    if (!lists[0].poly || !lists[0].vert || (way > 1 && (!lists[1].poly || !lists[1].vert)) || !picture || !band_color ||
+        !band_depth) {
+      d3_host_log("draw test: no memory");
+      way = 0;
+    }
+  }
+}
+
 bool d3_draw_on() {
   static int skip = getenv("D3_DRAW_FROM") ? atoi(getenv("D3_DRAW_FROM")) : 0;
   if (skip > 0) { // asked for each polygon and once by the flip
@@ -412,27 +471,7 @@ bool d3_draw_on() {
       return false;
     skip = 0;
   }
-  if (way < 0) {
-    way = getenv("D3_DRAW") ? atoi(getenv("D3_DRAW")) : 0;
-    if (way >= 5) {
-      picture = (uint16_t *)malloc(W * H * 2);
-      if (!picture || !soft_start()) {
-        d3_host_log("draw test: no memory");
-        way = 0;
-      }
-    } else if (way) {
-      for (int i = 0; i < (way > 1 ? 2 : 1); i++)
-        lists[i] = {(Poly *)malloc(MAX_POLYS * sizeof(Poly)), (D3DrawVert *)malloc(MAX_VERTS * sizeof(D3DrawVert)), 0, 0, 0};
-      picture = (uint16_t *)malloc(W * H * 2);
-      band_color = (uint16_t *)d3_host_fast_memory(W * BAND * sizeof(uint16_t));
-      band_depth = (float *)d3_host_fast_memory(W * BAND * sizeof(float));
-      if (!lists[0].poly || !lists[0].vert || (way > 1 && (!lists[1].poly || !lists[1].vert)) || !picture || !band_color ||
-          !band_depth) {
-        d3_host_log("draw test: no memory");
-        way = 0;
-      }
-    }
-  }
+  d3_draw_prepare();
   return way > 0;
 }
 
@@ -477,7 +516,6 @@ static int cap_step() { static const int n = getenv("D3_DRAW_CAPTURE") ? atoi(ge
 #endif
 
 bool d3_draw_alone() { return way >= 5; }
-void d3_draw_finish() { soft_finish(); }
 
 void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &f) {
 #ifndef __riscv

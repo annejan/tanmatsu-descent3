@@ -49,6 +49,7 @@ struct RBand {
 
 // v: x and y in pixels of the picture, q = 1/w, the rest as it is. All corners in front of the eye.
 void r_add(RList &list, const D3DrawVert *v, int nv, const D3DrawFace &face, int w, int h);
+void r_copy(uint16_t *to, const uint16_t *from, unsigned pixels); // a band into the picture
 void r_band(const RList &list, RBand &band, int y0, int w, int h);
 // On the badge: how many of 16,000 rows differ between the vector code and C; if any does, C draws.
 // some: 32 kB to read as a texture.

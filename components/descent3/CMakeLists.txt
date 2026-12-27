@@ -13,7 +13,7 @@
 # must keep every function that the engine calls: plugin_externs.rsp lists
 # them for the app's link.
 set(requires esp_timer esp_app_format esp_mm esp_psram esp_rom pthread fatfs badge-bsp
-    tpk_sdlog tpk_crashlog tpk_profiler)
+    tpk_sdlog tpk_crashlog tpk_profiler tpk_display)
 
 # ESP-IDF reads this file twice; the first pass must make nothing.
 if(CMAKE_BUILD_EARLY_EXPANSION)

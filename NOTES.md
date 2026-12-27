@@ -184,6 +184,47 @@ Flight (`fly:500:60`), 400x240, ms a frame, mean:
 - State hashes on the badge differ from the PC's from frame 0, and are equal between two badge runs (934 frames). The
   cause is not looked into. Polygons a frame are within 0.4% on average.
 
+## The renderer for both cores, 2026-12-27, on the PC; not yet run on the badge
+
+The bar, set before the measurement. The flight of 500 pictures (`fly:500:60`, 400x240, coloured lightmaps, panel on,
+sound mixed but not played), time from picture to picture:
+
+- Worth playing: at least 20 pictures a second on average in level 1 AND level 8, and 90% of the pictures under 66 ms.
+- Good: 90% under 50 ms in both.
+- Stop: level 8 under 15 a second on average with this renderer. Then only changes of play are left, and the owner decides
+  on those. Between 15 and 20: one more round on core 0 (sound, HUD, objects), then the bar again.
+
+What was built (`port/plugin/d3_raster.cpp`, `D3_DRAW=5` both cores, `6` one core, `7` in turns of 50 pictures):
+
+- The polygons of a picture go in a list. While the engine makes the next one, core 1 draws the list in bands of 12
+  lines in internal RAM; core 0 helps as soon as the engine is done. A picture is thus shown one frame late.
+- Solid faces from the last to the first with a depth test, then faces with holes and blended ones in their order. The
+  engine lists from far to near, so the hidden 81,000 (level 1) and 44,000 (level 8) pixels cost no texel.
+- Blocks of 16 columns: 1/w division, mip level and light at the corners only, linear between them; lines are halved where
+  a face is steep. Texels, light and blending eight at a time with the P4's vector instructions, checked against C at the start.
+- A face counts as one with holes only when its texture has holes.
+- `Bitmap_before_free` (patch 43): the renderer ends its picture before pixels are freed.
+- `D3_SHOW=1`: the pictures go to the panel through `tpk_display` (PPA, two times larger).
+- `D3SCOUT_HASH=n`: the state hash in every n-th frame only.
+
+Prices, from the simulator (`tools/rv/all.sh`: the badge's compiler, 10 pictures of each level, cycles fitted to the badge's times of the
+four old ways, 10.7% rms error, worst 44%):
+
+| ms a picture, one core | Level 1 | Level 8 |
+|---|---|---|
+| Old, coloured light: badge / simulator | 55.4 / 56.0 | 62.3 / 56.5 |
+| New: list | 1.5 | 1.6 |
+| New: drawing | 32.0 (most 44.3) | 30.8 (most 38.4) |
+| New at 320x192 | 22.7 | 22.2 |
+| New at 272x160 | 17.9 | 17.6 |
+| New without any lightmap | 32.7 | 31.0 |
+| New without faces under 6 / 16 pixels | 31.7 / 31.1 | 30.4 / 29.6 |
+
+So the cut-off for small faces and simple light far away are not worth their looks: under 1.5 ms together.
+
+Checked on the PC: the state hashes of levels 1 and 8 (625 and 608 frames) are the same with no drawing, the old way and
+the new one in modes 5, 6 and 7; 20 pictures of each level drawn by two threads are equal, byte for byte, to those of one.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a

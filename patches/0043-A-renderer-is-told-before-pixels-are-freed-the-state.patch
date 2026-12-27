@@ -1,0 +1,107 @@
+From 164873f8172062be170c0adf61e3c8682349f7ce Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 22:42:34 +0100
+Subject: [PATCH] A renderer is told before pixels are freed; the state hash in
+ every n-th frame
+
+Bitmap_before_free: a renderer on another thread may still read a bitmap or
+lightmap that the store drops. D3SCOUT_HASH=n writes the hash of all objects
+only in every n-th frame, for runs that measure time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/scout_tour.cpp | 5 ++++-
+ bitmap/bitmain.cpp      | 7 +++++++
+ bitmap/lightmap.cpp     | 5 +++++
+ lib/bitmap.h            | 3 +++
+ 4 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 84f6992..4a65a62 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -340,7 +340,10 @@ void scout_tour_step(long game_frame) {
+     lm_pageins = Lightmap_store_pageins;
+     pageins = Bitmap_store_pageins;
+     pagein_bytes = Bitmap_store_pagein_bytes;
+-    fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
++    // D3SCOUT_HASH=n: the state in every n-th frame only; it reads all objects, 2 ms on the badge
++    static const int every = getenv("D3SCOUT_HASH") ? atoi(getenv("D3SCOUT_HASH")) : 1;
++    if (every < 2 || game_frame % every == 0)
++      fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
+   }
+   // D3SCOUT_NUDGE=x: every robot moves by x units once, to see how far a tiny difference grows
+   if (const char *n = game_frame == 5 ? getenv("D3SCOUT_NUDGE") : nullptr)
+diff --git a/bitmap/bitmain.cpp b/bitmap/bitmain.cpp
+index bfeb097..56d1ccb 100644
+--- a/bitmap/bitmain.cpp
++++ b/bitmap/bitmain.cpp
+@@ -701,7 +701,12 @@ void bm_StoreAdd(int handle, bool texture) {
+ }
+ 
+ //	simply frees up a bitmap
++void (*Bitmap_before_free)(const uint16_t *) = nullptr;
+ void bm_FreeBitmapData(int handle) {
++  if (Bitmap_before_free && GameBitmaps[handle].data16)
++    Bitmap_before_free((GameBitmaps[handle].flags & BF_PAGED) && GameBitmaps[handle].last_use != Bitmap_epoch
++                           ? nullptr
++                           : GameBitmaps[handle].data16);
+   if (GameBitmaps[handle].data16 != nullptr && !(GameBitmaps[handle].flags & BF_NOT_RESIDENT)) {
+     if (!(GameBitmaps[handle].flags & BF_NOT_RESIDENT)) {
+       int mem_used = (GameBitmaps[handle].width * GameBitmaps[handle].height * 2);
+@@ -1665,6 +1670,8 @@ void bm_ChangeSize(int handle, int new_w, int new_h) {
+     Bitmap_store_bytes -= bm_StoreSize(handle);
+     GameBitmaps[handle].flags &= ~BF_PAGED;
+   }
++  if (Bitmap_before_free)
++    Bitmap_before_free(GameBitmaps[handle].data16);
+   mem_free(GameBitmaps[handle].data16);
+   GameBitmaps[handle].data16 = GameBitmaps[n].data16;
+   GameBitmaps[handle].width = new_w;
+diff --git a/bitmap/lightmap.cpp b/bitmap/lightmap.cpp
+index b4f66ac..b23d08b 100644
+--- a/bitmap/lightmap.cpp
++++ b/bitmap/lightmap.cpp
+@@ -20,6 +20,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ 
++#include "bitmap.h"
+ #include "lightmap.h"
+ #include "log.h"
+ #include "mem.h"
+@@ -129,6 +130,8 @@ void lm_StoreFrame() {
+       l.stored = 0; // changed: it cannot be read again
+       continue;
+     }
++    if (Bitmap_before_free)
++      Bitmap_before_free(nullptr);
+     mem_free(l.data);
+     l.data = nullptr;
+   }
+@@ -143,6 +146,8 @@ void lm_FreeLightmap(int handle) {
+     if (GameLightmaps[handle].data != nullptr) {
+       if (GameLightmaps[handle].stored)
+         Lightmap_store_bytes -= GameLightmaps[handle].width * GameLightmaps[handle].height * 2;
++      if (Bitmap_before_free)
++        Bitmap_before_free(GameLightmaps[handle].data);
+       mem_free(GameLightmaps[handle].data);
+     }
+     Lightmap_mem_used -= (GameLightmaps[handle].width * GameLightmaps[handle].height * 2);
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index 300f6bf..5ad2e6e 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -84,6 +84,9 @@ extern uint32_t Bitmap_memory_used;
+ extern int Bitmap_store_limit;          // bytes; -1: no limit
+ extern int Bitmap_store_bytes;          // resident pixels of paged bitmaps
+ extern int Bitmap_store_pageins, Bitmap_store_pagein_bytes;
++// Called before pixels of a bitmap or lightmap go: a renderer on another thread may still read them. The pixels are
++// given when this frame may have used them.
++extern void (*Bitmap_before_free)(const uint16_t *pixels);
+ void bm_StoreFrame();                   // Start of a frame, or a point in a load where no pixel pointer is held
+ // The pixels of this bitmap can be read again from now on.  A texture is made half as wide and high (Bitmap_store_half).
+ void bm_StoreAdd(int handle, bool texture);
+-- 
+2.98.0
+

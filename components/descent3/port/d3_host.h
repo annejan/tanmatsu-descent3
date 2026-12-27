@@ -31,7 +31,12 @@ void        d3_host_status(const char* line);  // a line of text on the panel
 void* d3_host_fast_memory(size_t n);                               // internal memory, NULL when there is none
 void  d3_host_other_core_start(void (*work)(void*), void* arg);    // one piece of work at a time
 void  d3_host_other_core_wait(void);
-void  d3_host_picture(const uint16_t* rgb565, int w, int h, int number);  // only the PC keeps it
+// The panel (D3_SHOW=1): n pictures of w x h, NULL when there is no memory. Showing returns at once; a picture is busy
+// until the panel has it. Without a panel the buffers are plain memory and never busy.
+bool  d3_host_panel(uint16_t** buffers, int n, int w, int h, bool show);
+void  d3_host_show(const uint16_t* rgb565);
+bool  d3_host_picture_busy(const uint16_t* rgb565);
+void  d3_host_picture(const uint16_t* rgb565, int w, int h, int number);  // keeps it: pic<number>.ppm on the PC, .565 on the badge
 
 void        d3_host_exit(int code) __attribute__((noreturn));
 

@@ -520,9 +520,40 @@ AL void poly(const RList &list, const RPoly &p, const RRows &r, const RBand &b, 
 }
 } // namespace
 
+// Whole lines of a band: to and bytes are multiples of 16
+static void clear(void *to, unsigned bytes) {
+#ifdef __riscv
+  if (vectors) {
+    __asm__ volatile("esp.zero.q q0\n 1:\n esp.vst.128.ip q0, %[to], 16\n esp.vst.128.ip q0, %[to], 16\n"
+                     "esp.vst.128.ip q0, %[to], 16\n esp.vst.128.ip q0, %[to], 16\n bltu %[to], %[end], 1b\n"
+                     : [to] "+cr"(to)
+                     : [end] "r"((char *)to + bytes)
+                     : "memory");
+    return;
+  }
+#endif
+  memset(to, 0, bytes);
+}
+
+void r_copy(uint16_t *to, const uint16_t *from, unsigned pixels) {
+#ifdef __riscv
+  if (vectors && !(((uintptr_t)to | (uintptr_t)from) & 15) && !(pixels & 31)) {
+    __asm__ volatile("1:\n esp.vld.128.ip q0, %[from], 16\n esp.vld.128.ip q1, %[from], 16\n"
+                     "esp.vld.128.ip q2, %[from], 16\n esp.vld.128.ip q3, %[from], 16\n"
+                     "esp.vst.128.ip q0, %[to], 16\n esp.vst.128.ip q1, %[to], 16\n"
+                     "esp.vst.128.ip q2, %[to], 16\n esp.vst.128.ip q3, %[to], 16\n bltu %[to], %[end], 1b\n"
+                     : [to] "+cr"(to), [from] "+cr"(from)
+                     : [end] "r"(to + pixels)
+                     : "memory");
+    return;
+  }
+#endif
+  memcpy(to, from, pixels * sizeof *to);
+}
+
 void r_band(const RList &list, RBand &b, int y0, int w, int h) {
-  memset(b.color, 0, w * R_BAND * sizeof(uint16_t));
-  memset(b.depth, 0, w * R_BAND * sizeof(int32_t));
+  clear(b.color, w * R_BAND * sizeof(uint16_t));
+  clear(b.depth, w * R_BAND * sizeof(int32_t));
   memset(b.bare, 0xff, (w >> 4) * R_BAND * sizeof(uint16_t));
   const RRows *rows = list.rows;
   for (int i = list.polys - 1; i >= 0; i--)
@@ -555,6 +586,10 @@ void r_add(RList &l, const D3DrawVert *v, int nv, const D3DrawFace &f, int w, in
     if (absf(s) > absf(area))
       area = s, best = i;
   }
+#ifdef R_SMALL // what-if of tools/rv: faces of fewer pixels than this are not drawn
+  if (absf(area) < 2 * R_SMALL)
+    return;
+#endif
   if (absf(area) < 1e-3f)
     return;
   if (l.polys >= R_MAX_POLYS || l.edges + nv > R_MAX_VERTS) {

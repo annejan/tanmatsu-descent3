@@ -40,6 +40,9 @@ void d3_host_log(const char *s) { call(2, (uint32_t)s); }
 void d3_host_other_core_start(void (*)(void *), void *) {}
 void d3_host_other_core_wait() {}
 void d3_host_picture(const uint16_t *, int, int, int) {}
+bool d3_host_panel(uint16_t **b, int n, int w, int h, bool) { while (n--) b[n] = (uint16_t *)malloc(w * h * 2); return true; }
+void d3_host_show(const uint16_t *) {}
+bool d3_host_picture_busy(const uint16_t *) { return false; }
 char *getenv(const char *) { return nullptr; }
 int snprintf(char *b, size_t, const char *, ...) { b[0] = 0; return 0; }
 int fprintf(FILE *, const char *, ...) { return 0; }
@@ -64,6 +67,9 @@ static void feed(uint8_t *image) {
     memcpy(&f, at, sizeof f), at += sizeof f;
     if (f.tex)
       f.tex = (const uint16_t *)(image + (uintptr_t)f.tex);
+#ifdef RV_NO_LIGHTMAP
+    f.lm = nullptr;
+#endif
     if (f.lm)
       f.lm = (const uint16_t *)(image + (uintptr_t)f.lm);
     d3_draw_polygon((const D3DrawVert *)at, nv, f);
@@ -91,6 +97,9 @@ extern "C" void begin(uint8_t *image) {
   way = 6;
   if (!soft_start())
     abort();
+#ifdef RV_W // what-ifs: a smaller picture, no lightmaps, no small faces (R_SMALL in d3_raster.cpp)
+  soft_w = RV_W, soft_h = RV_H;
+#endif
   call(1, r_test_vectors(image));
   call(3, 0);
   call(6, (uint32_t) "skip");
