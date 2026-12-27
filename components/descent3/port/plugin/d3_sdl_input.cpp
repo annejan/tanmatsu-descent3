@@ -108,8 +108,7 @@ void pump_pad(bool flying) {
            (on(D3_PAD_LEFT) || pad.lx < -PUSHED) << 2 | (on(D3_PAD_RIGHT) || pad.lx > PUSHED) << 3 | on(D3_PAD_A) << 4 |
            on(D3_PAD_B) << 5;
   }
-  if (flying || !stick_asked)
-    want |= on(D3_PAD_START) << 5;
+  want |= on(D3_PAD_START) << 5; // also on the automap, which reads the stick itself
   for (int i = 0; i < 6; i++)
     if ((want ^ held) >> i & 1)
       push_key(keys[i], want >> i & 1);

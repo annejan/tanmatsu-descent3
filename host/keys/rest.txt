@@ -1,0 +1,85 @@
+until view 1
+wait 500
+pad 128 128 128 128 0
+wait 200
+# left Shift and Ctrl held while Esc comes: still the menu, and no guide-bot order
+key 2a down
+key 1d down
+wait 300
+tap 1
+until paused
+key 1d up
+key 2a up
+wait 700
+tap 1
+until resumed
+wait 500
+# digits choose a weapon while the left and the right space bar are down
+space L down
+space R down
+wait 300
+tap 7
+wait 700
+pic r1
+space L up
+space R up
+wait 500
+# options, the pages and the controls, by keys only
+tap 3c
+wait 1000
+tap e050
+tap e050
+tap 1c
+wait 1000
+pic r2
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 1000
+pic r3
+tap 1
+wait 700
+tap 1
+until resumed
+wait 1000
+# rear view, left window: guide-bot or rear (Shift+F1)
+key 2a down
+tap 3b
+key 2a up
+wait 1000
+pic r4
+# Esc, Yes, main menu, up to Quit, Enter
+tap 1
+until paused
+wait 500
+tap 1c
+wait 4000
+pic r5
+# down to Multiplayer, back; Quit
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 1500
+pic r6
+tap 1
+wait 1000
+tap 1
+wait 1000
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+pic r7
+tap 1c
+wait 1500
+pic r8
+tap 1c
+wait 4000
+pic r9

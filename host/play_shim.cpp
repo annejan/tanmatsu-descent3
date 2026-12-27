@@ -202,12 +202,13 @@ static void until(const std::string &text, int seconds) {
   const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
   for (;;) {
     while (!log_new.empty()) {
-      const bool found = log_new.front().find(text) != std::string::npos;
+      const bool found = log_new.front().find(text) != std::string::npos && log_new.front().compare(0, 9, "keys.txt:");
       log_new.pop_front();
       if (found)
         return;
     }
     if (log_more.wait_until(l, end) == std::cv_status::timeout) {
+      shim_show_picture("never");
       printf("keys.txt: NEVER CAME: %s\n", text.c_str());
       fflush(nullptr);
       _exit(3);

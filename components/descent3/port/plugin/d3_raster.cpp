@@ -20,7 +20,19 @@
 #define AL static inline __attribute__((always_inline))
 
 namespace {
+#ifdef D3_PLAY
+constexpr float Z_ONE = 134217728.0f; // a quarter: room for eight passes
+constexpr int32_t PASS = 1 << 28;
+constexpr int PASSES = 7;
+#define BASE(p) (p).base
+#define X0(p) (p).x0
+#define X1(p, w) (p).x1
+#else
 constexpr float Z_ONE = 536870912.0f; // 1/w is 2 at most: w is half a unit or more
+#define BASE(p) 0
+#define X0(p) 0
+#define X1(p, w) (w)
+#endif
 
 AL float absf(float f) { return __builtin_fabsf(f); }
 AL int imin(int a, int b) { return a < b ? a : b; }
@@ -240,7 +252,7 @@ AL unsigned blend(unsigned c, unsigned d, unsigned a) { // a: 0 to 32
 // One row without a texture
 void row_flat(const RPoly &p, float qx, int x0, int x1, uint16_t *color, int32_t *depth, RCounts &n,
               uint16_t *bare) {
-  int32_t z = (int32_t)(qx * Z_ONE);
+  int32_t z = (int32_t)(qx * Z_ONE) + BASE(p);
   const int32_t dz = (int32_t)(p.q.dx * Z_ONE);
   const unsigned flat = p.flat;
   if (p.kind == R_SOLID) {
@@ -355,7 +367,7 @@ __attribute__((noinline)) void strip(const RPoly &p, const int16_t *left, const 
       } else
         (&add.r)[i * 2] = (&add.r)[i * 2 + 1] = 0;
     }
-    int32_t zl = (int32_t)(p.q.at(base + .5f, ya) * Z_ONE); // in the first lane, also when that is outside
+    int32_t zl = (int32_t)(p.q.at(base + .5f, ya) * Z_ONE) + BASE(p); // in the first lane, also when that is outside
     uint16_t *color = b.color + (from - y0) * width + base;
     int32_t *depth = b.depth + (from - y0) * width + base;
     uint16_t *bare = b.bare + (from - y0) * (width >> 4) + (base >> 4);
@@ -498,7 +510,7 @@ AL void poly(const RList &list, const RPoly &p, const RRows &r, const RBand &b, 
     int32_t x = (int32_t)(fx * 65536);
     const int32_t slope = (int32_t)(fs * 65536);
     for (int y = ya; y < yb; y++, x += slope) {
-      const int xi = imax(0, imin(w, x >> 16));
+      const int xi = imax(X0(p), imin(X1(p, w), x >> 16));
       left[y - y0] = imin(left[y - y0], xi);
       right[y - y0] = imax(right[y - y0], xi);
     }
@@ -573,6 +585,17 @@ void r_band(const RList &list, RBand &b, int y0, int w, int h) {
       poly(list, list.poly[i], rows[i], b, y0, w, h, b.n);
 }
 
+#ifdef D3_PLAY
+void r_pass(RList &l) {
+  if (l.pass_start == l.polys || l.pass == PASSES)
+    return;
+  for (int i = l.pass_start; i < l.polys; i++)
+    if (!l.poly[i].depth)
+      l.poly[i].depth = true, l.poly[i].base = l.pass * PASS + PASS - 1 - (int32_t)Z_ONE; // its q is 1 everywhere
+  l.pass++, l.pass_start = l.polys, l.flat = false;
+}
+#endif
+
 void r_add(RList &l, const D3DrawVert *v, int nv, const D3DrawFace &f, int w, int h) {
   float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
   for (int i = 0; i < nv; i++) {
@@ -584,7 +607,11 @@ void r_add(RList &l, const D3DrawVert *v, int nv, const D3DrawFace &f, int w, in
   if (f.alpha < 1 / 32.f) // a blended face that would change nothing
     return;
   // Lines whose middle is inside
-  const int top = y0 < 0 ? 0 : up(y0 - .5f), bottom = y1 > h ? h : up(y1 - .5f);
+  int top = y0 < 0 ? 0 : up(y0 - .5f), bottom = y1 > h ? h : up(y1 - .5f);
+#ifdef D3_PLAY
+  if (f.world)
+    top = imax(top, l.y0), bottom = imin(bottom, l.y1);
+#endif
   if (top >= bottom)
     return;
   // Planes from the largest triangle of the fan
@@ -613,6 +640,15 @@ void r_add(RList &l, const D3DrawVert *v, int nv, const D3DrawFace &f, int w, in
   p.a4444 = f.a4444, p.depth = f.world;
   p.levels = f.levels, p.holes = f.key && !f.a4444;
   p.kind = p.alpha < 250 || f.a4444 ? R_BLEND : p.holes && f.tex ? R_KEY : f.world ? R_SOLID : R_BLEND;
+#ifdef D3_PLAY
+  // A flat face is over all of its pass that came before it: solid faces are drawn first, so it needs no depth. When
+  // the next pass begins, it gets the last depth of its own (r_pass).
+  if (f.world && p.kind == R_SOLID && l.flat)
+    l.polys--, r_pass(l), l.polys++;
+  l.flat |= !f.world;
+  p.base = l.pass * PASS;
+  p.x0 = f.world ? l.x0 : 0, p.x1 = f.world ? l.x1 : w;
+#endif
   const D3DrawVert &A = v[0], &B = v[best], &C = v[best + 1];
   const float k = 1 / area, bx = B.x - A.x, by = B.y - A.y, cx = C.x - A.x, cy = C.y - A.y;
   const auto plane = [&](float a, float b, float c) {

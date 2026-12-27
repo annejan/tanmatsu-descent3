@@ -43,6 +43,9 @@ static float full[4][4]; // model view times projection, vectors on the left
 static float mv[4][4], proj[4][4];
 static bool dirty, passthru;
 static float half_w = 200, half_h = 120;
+#ifdef D3_PLAY
+static int left, top; // of the viewport
+#endif
 static volatile unsigned sink;
 
 static void refresh() {
@@ -106,6 +109,9 @@ template <typename V> static void hand_over(const V *v, uint32_t nv) {
   f.alpha = t == AT_ALWAYS || t == AT_TEXTURE ? 1 : v[0].color.a;
   f.world = !passthru;
   f.half_w = half_w, f.half_h = half_h;
+#ifdef D3_PLAY
+  f.left = left, f.top = top;
+#endif
   d3_draw_polygon(d, nv, f);
 }
 
@@ -254,7 +260,13 @@ void rend_SetAlphaType(int8_t atype) {
   gpu_Alpha_multiplier = rend_GetAlphaMultiplier();
 }
 
-void rend_StartFrame(int x1, int y1, int x2, int y2, int) {
+void rend_StartFrame(int x1, int y1, int x2, int y2, int clear) {
+#ifdef D3_PLAY
+  if (clear & RF_CLEAR_ZBUFFER)
+    d3_draw_clear_depth();
+#else
+  (void)clear;
+#endif
   gpu_state.clip_x1 = x1;
   gpu_state.clip_y1 = y1;
   gpu_state.clip_x2 = x2;
@@ -272,19 +284,75 @@ void rend_Flip() {
   v = d3_null.verts;
   d3_null.flips++;
 }
+#ifndef D3_PLAY
 void rend_ClearScreen(ddgr_color) {}
 void rend_ClearZBuffer() {}
+#endif
 void rend_ResetCache() {}
+#ifdef D3_PLAY
+// All of these are flat faces on the screen
+static void quad(ddgr_color c, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3) {
+  const float at[4][2] = {{x0, y0}, {x1, y1}, {x2, y2}, {x3, y3}};
+  D3DrawVert d[4] = {};
+  for (int i = 0; i < 4; i++) {
+    d[i].x = at[i][0], d[i].y = at[i][1], d[i].q = 1;
+    d[i].r = GR_COLOR_RED(c) / 255.0f, d[i].g = GR_COLOR_GREEN(c) / 255.0f, d[i].b = GR_COLOR_BLUE(c) / 255.0f;
+  }
+  D3DrawFace f{};
+  f.alpha = 1;
+  if (d3_draw_on())
+    d3_draw_polygon(d, 4, f);
+}
+static void box(ddgr_color c, float l, float t, float r, float b) { quad(c, l, t, r, t, r, b, l, b); }
+void rend_FillRect(ddgr_color c, int l, int t, int r, int b) {
+  const int x = gpu_state.clip_x1, y = gpu_state.clip_y1;
+  box(c, l + x, t + y, r + x, b + y);
+}
+void rend_ClearZBuffer() { d3_draw_clear_depth(); }
+void rend_ClearScreen(ddgr_color c) {
+  box(c, 0, 0, gpu_state.screen_width, gpu_state.screen_height);
+  d3_draw_clear_depth();
+}
+void rend_SetPixel(ddgr_color c, int x, int y) { box(c, x, y, x + 1, y + 1); }
+static void line(ddgr_color c, float x0, float y0, float x1, float y1) {
+  x0 += .5f, y0 += .5f, x1 += .5f, y1 += .5f;
+  const float dx = x1 - x0, dy = y1 - y0;
+  if (fabsf(dx) >= fabsf(dy)) {
+    const float e = dx < 0 ? -.5f : .5f;
+    quad(c, x0 - e, y0 - .5f, x1 + e, y1 - .5f, x1 + e, y1 + .5f, x0 - e, y0 + .5f);
+  } else {
+    const float e = dy < 0 ? -.5f : .5f;
+    quad(c, x0 - .5f, y0 - e, x0 + .5f, y0 - e, x1 + .5f, y1 + e, x1 - .5f, y1 + e);
+  }
+}
+void rend_DrawLine(int x0, int y0, int x1, int y1) {
+  const int x = gpu_state.clip_x1, y = gpu_state.clip_y1;
+  line(gpu_state.cur_color, x0 + x, y0 + y, x1 + x, y1 + y);
+}
+// Between two points of the world: laser sights, the player's lines on the automap. Over everything, not behind walls.
+void rend_DrawSpecialLine(g3Point *a, g3Point *b) {
+  g3_RefreshTransforms(true);
+  const float x = gpu_state.clip_x1, y = gpu_state.clip_y1;
+  const color_array c = DeterminePointColor(a, false, false, true);
+  const auto of = [](float f) { return (int)(f * 255); };
+  line(GR_RGB(of(c.r), of(c.g), of(c.b)), a->p3_sx + x, a->p3_sy + y, b->p3_sx + x, b->p3_sy + y);
+}
+#else
 void rend_FillRect(ddgr_color, int, int, int, int) {}
 void rend_SetPixel(ddgr_color, int, int) {}
-ddgr_color rend_GetPixel(int, int) { return 0; }
 void rend_DrawLine(int, int, int, int) { d3_null.lines++; }
 void rend_DrawSpecialLine(g3Point *, g3Point *) {
   g3_RefreshTransforms(true);
   d3_null.lines++;
 }
+#endif
+ddgr_color rend_GetPixel(int, int) { return 0; }
 std::unique_ptr<NewBitmap> rend_Screenshot() { return nullptr; }
+#ifdef D3_PLAY
+void rend_Screenshot(int bm) { d3_draw_grab(bm_data(bm, 0), bm_w(bm, 0), bm_h(bm, 0)); } // for a saved game
+#else
 void rend_Screenshot(int) {}
+#endif
 void rend_CopyBitmapToFramebuffer(int, int, int) {}
 void rend_SetFrameBufferCopyState(bool) {}
 void *rend_RetrieveDirectDrawObj(void **front, void **back) {
@@ -293,7 +361,11 @@ void *rend_RetrieveDirectDrawObj(void **front, void **back) {
 }
 
 void rend_TransformSetToPassthru() { passthru = true; }
-void rend_TransformSetViewport(int, int, int w, int h) {
+void rend_TransformSetViewport([[maybe_unused]] int x, [[maybe_unused]] int y, int w, int h) {
+#ifdef D3_PLAY
+  left = x, top = y;
+  d3_draw_window(x, y, w, h);
+#endif
   half_w = w * 0.5f;
   half_h = h * 0.5f;
 }

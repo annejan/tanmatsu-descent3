@@ -1,0 +1,30 @@
+until Found 0 pilots @30
+wait 1500
+type badge
+tap 1c
+wait 1500
+pic configure
+tap e050
+tap e050
+tap e050
+pic ok
+tap 1c
+wait 2500
+mouse 0 0 0
+wait 200
+mouse 380 180 0
+wait 400
+tap 1c
+until ship: @40
+wait 500
+tap 1
+until Game paused
+wait 700
+tap 1c
+until rend_width=640 @40
+wait 3000
+pic briefing
+tap 1
+until ship: @40
+wait 1500
+pic level1

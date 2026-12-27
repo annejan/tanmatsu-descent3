@@ -1,0 +1,122 @@
+until view 1
+wait 500
+# USB mouse, moved for half a second each: right, up; left button, right button, middle button
+mouse 20 0 0
+wait 60
+mouse 20 0 0
+wait 60
+mouse 20 0 0
+wait 60
+mouse 20 0 0
+wait 900
+mouse 0 -20 0
+wait 60
+mouse 0 -20 0
+wait 60
+mouse 0 -20 0
+wait 60
+mouse 0 -20 0
+wait 900
+mouse 0 0 1
+wait 500
+mouse 0 0 0
+wait 900
+mouse 0 0 2
+wait 500
+mouse 0 0 0
+wait 900
+mouse 0 0 4
+wait 100
+mouse 0 0 0
+wait 900
+# volume: down to nothing and up again
+volume down
+volume down
+volume down
+volume down
+volume down
+wait 100
+volume down
+volume down
+volume down
+volume down
+volume down
+wait 100
+volume down
+volume down
+volume down
+volume down
+volume down
+wait 100
+volume down
+volume down
+volume down
+volume down
+volume down
+wait 100
+volume down
+volume down
+volume down
+volume down
+volume down
+wait 100
+wait 1000
+bar L 1500
+wait 500
+volume up
+volume up
+volume up
+volume up
+bar L 1000
+wait 500
+pic n1
+tap 3c
+wait 700
+tap 1
+wait 700
+pic n2
+tap 1
+wait 700
+tap 1
+wait 700
+pic n3
+# F2 options, Alt+F2 save, Alt+F3 load, F1 help
+tap 3c
+wait 1500
+pic m1
+tap 1
+wait 1000
+key 38 down
+tap 3c
+key 38 up
+wait 1500
+pic m2
+tap 1c
+wait 300
+type one
+tap 1c
+wait 1500
+pic m3
+wait 500
+key 38 down
+tap 3d
+key 38 up
+wait 1500
+pic m4
+tap 1c
+wait 5000
+pic m5
+tap 3b
+wait 1000
+pic m6
+tap 1
+wait 1000
+key 13 down
+wait 500
+pic m7
+key 13 up
+wait 300
+tap 40
+wait 1500
+pic m8
+power

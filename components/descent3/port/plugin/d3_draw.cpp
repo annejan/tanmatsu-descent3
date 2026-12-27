@@ -300,6 +300,24 @@ const RList *soft_job;
 uint16_t *pictures[3]; // one is drawn, one may wait for the panel, one may be read by it
 uint64_t soft_ticks;
 
+#ifdef D3_PLAY
+int window[4] = {0, 0, W, H}; // in the engine's pixels
+void window_to(RList &l) {
+  const auto at = [](float f, int most) { return std::max(0, std::min(most, (int)(f + .5f))); };
+  const float sx = soft_w / (float)screen_w, sy = soft_h / (float)screen_h;
+  l.x0 = at(window[0] * sx, soft_w), l.x1 = at((window[0] + window[2]) * sx, soft_w);
+  l.y0 = at(window[1] * sy, soft_h), l.y1 = at((window[1] + window[3]) * sy, soft_h);
+}
+#endif
+void empty(RList &l) {
+  l.polys = l.edges = l.lost = 0;
+#ifdef D3_PLAY
+  l.pass = l.pass_start = 0, l.flat = false;
+  window_to(l);
+#endif
+}
+
+
 void soft_bands(int core) {
   const int64_t start = d3_host_us();
   const int all = (soft_h + R_LINES - 1) / R_LINES;
@@ -352,6 +370,7 @@ bool soft_start() {
   const int w = screen_w, h = screen_h; // set before there was anything to draw with
   screen_w = W, screen_h = H;
   way = 5;
+  empty(soft[0]), empty(soft[1]);
   d3_draw_size(w, h);
 #endif
   char line[100];
@@ -493,7 +512,7 @@ void soft_flip() {
     filling ^= 1;
   }
   alone_before = alone;
-  soft[filling].polys = soft[filling].edges = soft[filling].lost = 0;
+  empty(soft[filling]);
   soft_ticks = 0;
   frame++;
 }
@@ -502,6 +521,22 @@ void on_other_core(void *list) { other_us = draw<RGB>(*(List *)list, counts, cop
 } // namespace
 
 #ifdef D3_PLAY
+void d3_draw_window(int x, int y, int w, int h) {
+  window[0] = x, window[1] = y, window[2] = w, window[3] = h;
+  window_to(soft[filling]);
+}
+void d3_draw_clear_depth() {
+  if (way >= 5)
+    r_pass(soft[filling]);
+}
+void d3_draw_grab(uint16_t *to, int w, int h) {
+  soft_finish();
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const unsigned p = picture[y * soft_h / h * soft_w + x * soft_w / w];
+      *to++ = 0x8000 | (p >> 1 & 0x7fe0) | (p & 31);
+    }
+}
 void d3_draw_fps_toggle() { fps_on = !fps_on; }
 
 // In flight the engine draws for 400 x 240. Its menus are made for 640 x 480 and their letters cannot be read at less:
@@ -514,7 +549,6 @@ void d3_draw_size(int w, int h) {
   if (w == screen_w && h == screen_h)
     return;
   soft_finish();
-  soft[filling].polys = soft[filling].edges = soft[filling].lost = 0; // half a picture of the other size
   for (const uint16_t *p : pictures)
     while (d3_host_picture_busy(p))
       d3_host_sleep_ms(1);
@@ -522,6 +556,8 @@ void d3_draw_size(int w, int h) {
   const bool menu = w > W || h > H;
   soft_w = menu ? MENU_W : W, soft_h = menu ? MENU_H : H;
   r_lines = W * R_BAND / soft_w;
+  window[0] = window[1] = 0, window[2] = w, window[3] = h;
+  empty(soft[filling]); // it had half a picture of the other size
   picture = pictures[0];
   first_picture = true;
 }
@@ -636,6 +672,10 @@ void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &f) {
       const float q = 1 / in[i].q;
       if (f.world)
         in[i].x = (in[i].x * q + 1) * f.half_w, in[i].y = (1 - in[i].y * q) * f.half_h;
+#ifdef D3_PLAY
+      if (f.world)
+        in[i].x += f.left, in[i].y += f.top;
+#endif
       in[i].x *= sx, in[i].y *= sy, in[i].q = q;
     }
     if (n >= 3)

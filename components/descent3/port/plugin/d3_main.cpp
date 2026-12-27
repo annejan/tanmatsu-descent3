@@ -33,6 +33,14 @@
 #include "polymodel.h"
 #include "program.h"
 #include "scout.h"
+#ifdef D3_PLAY
+#include "game.h"
+#include "gameloop.h"
+#include "gamesequence.h"
+#include "object.h"
+#include "player.h"
+#include "weapon.h"
+#endif
 
 // ---- the log ----
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -332,6 +340,27 @@ void d3_share_memory(bool level_loads) {
   }
 }
 
+#ifdef D3_PLAY
+// Every quarter of a second: the ship's own speed (right, up, forward) and turn (pitch, heading, bank), and what it fires
+static void say_ship() {
+  static int64_t last;
+  if (d3_host_us() - last < 250000 || !Player_object)
+    return;
+  last = d3_host_us();
+  const object &o = *Player_object;
+  const player &p = Players[Player_num];
+  const vector &v = o.mtype.phys_info.velocity, &r = o.mtype.phys_info.rotvel;
+  int shots = 0, flares = 0;
+  for (int i = 0; i <= Highest_object_index; i++)
+    if (Objects[i].type == OBJ_WEAPON && Objects[i].parent_handle == o.handle)
+      strcasestr(Weapons[Objects[i].id].name, "flare") ? flares++ : shots++;
+  say("ship: right %.0f up %.0f forward %.0f pitch %.0f heading %.0f bank %.0f weapon %d missile %d energy %.0f burn %.1f shots %d "
+      "flares %d view %d state %d", vm_Dot3Product(v, o.orient.rvec), vm_Dot3Product(v, o.orient.uvec), vm_Dot3Product(v, o.orient.fvec), r.x(), r.y(), r.z(),
+      p.weapon[PW_PRIMARY].index, p.weapon[PW_SECONDARY].index, p.energy, p.afterburn_time_left, shots, flares,
+      Viewer_object == Player_object, Game_interface_mode);
+}
+#endif
+
 void scout_game_frame(void (*frame)()) {
   if (share_due)
     d3_share_memory(false);
@@ -341,6 +370,11 @@ void scout_game_frame(void (*frame)()) {
   static const bool plan = getenv("D3SCOUT_PLAN"); // a flight by script, for a test
 #else
   constexpr bool plan = true;
+#endif
+#ifdef D3_PLAY
+  static const bool ship = getenv("D3_SHIP"); // what the ship does, for a test of the controls
+  if (ship)
+    say_ship();
 #endif
   if (scout_tour_hook && plan)
     scout_tour_hook(game_frames);

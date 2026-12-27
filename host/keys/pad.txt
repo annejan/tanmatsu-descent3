@@ -1,0 +1,98 @@
+until view 1
+wait 500
+# USB pad: right stick pitch and turn, left stick slide and throttle; then every button
+pad 128 128 128 128 0
+wait 300
+pad 128 128 128 0 0
+wait 700
+pad 128 128 128 128 0
+wait 900
+pad 128 128 255 128 0
+wait 700
+pad 128 128 128 128 0
+wait 900
+pad 255 128 128 128 0
+wait 700
+pad 128 128 128 128 0
+wait 900
+pad 128 0 128 128 0
+wait 700
+pad 128 255 128 128 0
+wait 700
+pad 128 128 128 128 0
+wait 900
+# A
+pad 128 128 128 128 1
+wait 500
+pad 128 128 128 128 0
+wait 900
+# B
+pad 128 128 128 128 2
+wait 500
+pad 128 128 128 128 0
+wait 900
+# R2 and L2
+pad 128 128 128 128 80
+wait 500
+pad 128 128 128 128 0
+wait 900
+pad 128 128 128 128 40
+wait 500
+pad 128 128 128 128 0
+wait 900
+# X afterburner
+pad 128 128 128 128 4
+wait 700
+pad 128 128 128 128 0
+wait 900
+# Y flare
+pad 128 128 128 128 8
+wait 200
+pad 128 128 128 128 0
+wait 900
+# L1 and R1 bank
+pad 128 128 128 128 10
+wait 700
+pad 128 128 128 128 0
+wait 1200
+pad 128 128 128 128 20
+wait 700
+pad 128 128 128 128 0
+wait 1200
+# up and right of the d-pad
+pad 128 128 128 128 1000
+wait 500
+pad 128 128 128 128 0
+wait 900
+pad 128 128 128 128 8000
+wait 500
+pad 128 128 128 128 0
+wait 900
+# Select: automap, B back
+pad 128 128 128 128 100
+wait 300
+pad 128 128 128 128 0
+wait 1000
+pic p1
+pad 128 128 128 128 200
+wait 100
+pad 128 128 128 128 0
+until resumed
+wait 500
+# Start: the menu; down, A
+pad 128 128 128 128 200
+wait 100
+pad 128 128 128 128 0
+until paused
+wait 500
+pad 128 128 128 128 2000
+wait 100
+pad 128 128 128 128 0
+wait 500
+pic p2
+pad 128 128 128 128 1
+wait 100
+pad 128 128 128 128 0
+until resumed
+wait 500
+power

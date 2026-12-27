@@ -1,0 +1,48 @@
+From be127b620a40d0368d85b54b648a915ec6d70e8d Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 00:02:57 +0100
+Subject: [PATCH] The play build: options, help, save and load at 640 x 480 in
+ flight; 4200 bitmaps
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesequence.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index d366e4c..9b87127 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1987,6 +1987,18 @@ void RunGameMenu() {
+       D3MusicResume();
+     }
+ 
++#ifdef D3_PLAY
++    // These are made for 640 x 480 and do not fit in the flight's smaller picture; the game stands still behind them
++    const bool large = !(Game_mode & GM_MULTI) &&
++                       (Game_interface_mode == GAME_OPTIONS_INTERFACE || Game_interface_mode == GAME_HELP_INTERFACE ||
++                        Game_interface_mode == GAME_BUDDY_INTERFACE || Game_interface_mode == GAME_SAVE_INTERFACE ||
++                        Game_interface_mode == GAME_LOAD_INTERFACE || Game_interface_mode == GAME_LEVEL_WARP ||
++                        Game_interface_mode == GAME_POST_DEMO);
++    if (large) {
++      SetScreenMode(SM_MENU);
++      SetUICallback(RenderBlankScreen);
++    }
++#endif
+     switch (Game_interface_mode) {
+     case GAME_OPTIONS_INTERFACE: {
+       extern void OptionsMenu();
+@@ -2136,6 +2148,10 @@ void RunGameMenu() {
+     default:
+       Int3(); // unhandled game interface mode
+     }
++#ifdef D3_PLAY
++    if (large)
++      SetScreenMode(SM_GAME);
++#endif
+ 
+     if (pause_game) {
+       ResumeGame();
+-- 
+2.98.0
+

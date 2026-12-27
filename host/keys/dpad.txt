@@ -1,0 +1,22 @@
+until view 1
+wait 500
+pad 128 128 128 128 0
+wait 200
+# d-pad up, down, left, right: slides
+pad 128 128 128 128 1000
+wait 600
+pad 128 128 128 128 0
+wait 1000
+pad 128 128 128 128 2000
+wait 600
+pad 128 128 128 128 0
+wait 1000
+pad 128 128 128 128 4000
+wait 600
+pad 128 128 128 128 0
+wait 1000
+pad 128 128 128 128 8000
+wait 600
+pad 128 128 128 128 0
+wait 1000
+power

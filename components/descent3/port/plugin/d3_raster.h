@@ -30,6 +30,10 @@ struct RPoly {
   bool a4444, depth, holes;   // holes: a texel of 1555 without its top bit is not drawn
   RPlane q, u, v; // 1/w, u/w, v/w
   RPlane l[3];    // with a lightmap its u/w and v/w, else red, green, blue
+#ifdef D3_PLAY
+  int32_t base;   // of the depth: that of its pass
+  int16_t x0, x1; // columns of its window
+#endif
 };
 struct REdge { // from a corner to the next: x at the middle of a line
   float x, y, slope;
@@ -42,7 +46,15 @@ struct RList {
   RRows *rows;
   REdge *edge;
   int polys, edges, lost;
+#ifdef D3_PLAY
+  // Where the engine clears the depth between two worlds (the cockpit over the level, a small view, the automap), the
+  // new one gets the next range of the same depth buffer: it hides all before it, and what it hides is never drawn.
+  int pass, pass_start; // the pass, and its first face
+  bool flat;            // it has flat faces
+  int x0, y0, x1, y1;   // the window for faces of a world
+#endif
 };
+void r_pass(RList &list); // the depth is cleared here
 struct RCounts {
   uint32_t visible, hidden, keyed, blended, spans, pieces, polys;
 };

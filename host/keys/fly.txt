@@ -1,0 +1,64 @@
+until view 1
+wait 500
+# each control: 700 ms down, then 900 ms of rest
+tap 11 700
+wait 900
+tap 1f 700
+wait 900
+tap 1e 700
+wait 900
+tap 20 700
+wait 900
+tap 2e 700
+wait 900
+tap 2d 700
+wait 900
+tap 10 700
+wait 900
+tap 12 700
+wait 900
+tap e048 700
+wait 900
+tap e050 700
+wait 900
+tap e04b 700
+wait 900
+tap e04d 700
+wait 900
+bar L 700
+wait 900
+bar M 700
+wait 900
+tap 21 700
+wait 900
+key 11 down
+tap 2a 900
+key 11 up
+wait 900
+bar R 200
+key e04b down
+space R down
+wait 800
+space R up
+key e04b up
+wait 900
+tap 33
+wait 700
+tap 34
+wait 700
+pic c3
+tap f
+wait 1500
+pic c4
+# back, the automap's own key
+key 1f down
+wait 2500
+key 1f up
+pic c4b
+tap 1
+wait 1500
+pic c5
+tap 1
+wait 1500
+pic c6
+power
