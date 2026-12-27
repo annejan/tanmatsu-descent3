@@ -73,6 +73,7 @@ static inline uint32_t ticks() {
 #else
 #include <time.h>
 #include <linux/perf_event.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 // User instructions of this thread so far: tools/badgerate.py divides the badge's time by them.
@@ -89,10 +90,37 @@ static long long instructions() {
   long long n = 0;
   return fd >= 0 && read(fd, &n, sizeof n) == sizeof n ? n : 0;
 }
-static inline uint32_t ticks() {
-  timespec t;
-  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
-  return (uint32_t)(t.tv_sec * 1000000000ull + t.tv_nsec);
+// The parts of a frame count instructions on the PC, read in the program itself (rdpmc) because parts change often.
+// "a tick" is an instruction then, and the milliseconds of the log are millions of them.
+static uint32_t ticks() {
+  static perf_event_mmap_page *page;
+  if (!page) {
+    perf_event_attr a{};
+    a.size = sizeof a;
+    a.type = PERF_TYPE_HARDWARE;
+    a.config = PERF_COUNT_HW_INSTRUCTIONS;
+    a.exclude_kernel = a.exclude_hv = 1;
+    a.config1 = 3; // user access
+    const int fd = (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+    page = (perf_event_mmap_page *)mmap(nullptr, 4096, PROT_READ, MAP_SHARED, fd, 0);
+  }
+  if (page == MAP_FAILED)
+    return (uint32_t)instructions();
+  uint32_t seq, lo = 0;
+  int64_t n;
+  do {
+    seq = page->lock;
+    __asm__ volatile("" ::: "memory");
+    n = page->offset;
+    if (page->cap_user_rdpmc && page->index) {
+      uint32_t hi;
+      __asm__ volatile("rdpmc" : "=a"(lo), "=d"(hi) : "c"(page->index - 1));
+      int64_t v = (int64_t)((uint64_t)hi << 32 | lo) << (64 - page->pmc_width) >> (64 - page->pmc_width);
+      n += v;
+    }
+    __asm__ volatile("" ::: "memory");
+  } while (page->lock != seq);
+  return (uint32_t)n;
 }
 #endif
 static float ticks_per_us = 1000;

@@ -10,12 +10,14 @@ struct D3DrawVert { // only floats: the clipper mixes them
 };
 struct D3DrawFace {
   const uint16_t *tex, *lm; // null: none
-  int tw, th, lw;
+  int tw, th, lw, levels; // levels: of the texture, 1 without smaller ones
   float alpha;
   bool key, a4444;
   bool world; // else flat on the screen, in pixels
   float half_w, half_h;
 };
 bool d3_draw_on();
+bool d3_draw_alone();  // the null renderer needs no transform of its own
+void d3_draw_finish(); // nothing reads textures any more
 void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &face);
 void d3_draw_flip();

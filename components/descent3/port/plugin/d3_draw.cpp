@@ -12,7 +12,11 @@
 // points. Blended faces read the picture; glows that add are blended too. Fog and specular light are not drawn.
 // D3_DRAW=2: only rgb, on the other core, while the engine goes on with the next frame. D3_DRAW=3: the same, and the
 // engine waits for it: the difference is what the two cores cost each other in memory. D3_DRAW=4: 2 and 3 in turns of 50
-// frames. D3_DRAW_FROM=n: only from game frame n, to pass over the opening film. tools/badgedraw.py reads the result.
+// frames.
+// The new renderer (d3_raster.cpp): D3_DRAW=5: both cores, the second begins at once and the first helps when the engine
+// has the next picture's list. 6: this core alone, between two frames of the engine, for a clean count. 7: 5 and 6 in
+// turns of 50 frames. D3_DRAW_W and D3_DRAW_H: the size of its picture, 400 and 240 unless given.
+// D3_DRAW_FROM=n: only from game frame n, to pass over the opening film. tools/badgedraw.py reads the result.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -22,6 +26,7 @@
 #include "d3_draw.h"
 #include "d3_host.h"
 #include "d3_parts.h"
+#include "d3_raster.h"
 #include "noinit.h"
 #include "scout.h"
 
@@ -280,6 +285,123 @@ template <int WAY> int64_t draw(const List &list, Counts &n, int64_t &copy) {
   return d3_host_us() - start;
 }
 
+// ---- the new renderer ----
+RList soft[2];
+RBand bands[2];
+int soft_w = W, soft_h = H, soft_next, soft_done;
+bool soft_running;
+int64_t soft_us[2];
+const RList *soft_job;
+uint64_t soft_ticks;
+
+void soft_bands(int core) {
+  const int64_t start = d3_host_us();
+  const int all = (soft_h + R_BAND - 1) / R_BAND;
+  for (int i; (i = __atomic_fetch_add(&soft_next, 1, __ATOMIC_ACQ_REL)) < all;) {
+    RBand &b = bands[core];
+    const int y0 = i * R_BAND;
+    r_band(*soft_job, b, y0, soft_w, soft_h);
+    memcpy(picture + y0 * soft_w, b.color, soft_w * std::min(R_BAND, soft_h - y0) * sizeof(uint16_t));
+  }
+  soft_us[core] = d3_host_us() - start;
+}
+void soft_other(void *) { soft_bands(1); }
+
+bool soft_start() {
+  const auto number = [](const char *name, int most) {
+    const char *s = getenv(name);
+    return s ? std::max(16, std::min(most, atoi(s))) : most;
+  };
+  soft_w = number("D3_DRAW_W", W) & ~15, soft_h = number("D3_DRAW_H", H);
+  for (RList &l : soft) {
+    l.poly = (RPoly *)malloc(R_MAX_POLYS * sizeof(RPoly));
+    l.rows = (RRows *)malloc(R_MAX_POLYS * sizeof(RRows));
+    l.edge = (REdge *)malloc(R_MAX_VERTS * sizeof(REdge));
+    if (!l.poly || !l.rows || !l.edge)
+      return false;
+  }
+  for (RBand &b : bands) {
+    b.color = (uint16_t *)d3_host_fast_memory(soft_w * R_BAND * sizeof(uint16_t));
+    b.depth = (int32_t *)d3_host_fast_memory(soft_w * R_BAND * sizeof(int32_t));
+    b.bare = (uint16_t *)d3_host_fast_memory(soft_w / 16 * R_BAND * sizeof(uint16_t));
+    if (!b.color || !b.depth || !b.bare)
+      return false;
+  }
+  char line[100];
+  snprintf(line, sizeof line, "renderer: %d x %d, %u kB; vector rows that differ from C: %u", soft_w, soft_h,
+           (unsigned)(2 * (R_MAX_POLYS * (sizeof(RPoly) + sizeof(RRows)) + R_MAX_VERTS * sizeof(REdge)) / 1000), r_test_vectors(picture));
+  d3_host_log(line);
+  return true;
+}
+
+// Waits for the picture before, if there is one, and helps with it
+int64_t soft_finish() {
+  if (!soft_running)
+    return 0;
+  soft_bands(0);
+  const int64_t c = d3_host_us();
+  d3_host_other_core_wait();
+  soft_running = false;
+  return d3_host_us() - c;
+}
+
+void soft_flip() {
+  static int frame;
+  static const int stride = getenv("D3_DRAW_PICS") ? atoi(getenv("D3_DRAW_PICS")) : 0;
+  RList &l = soft[filling];
+  const bool alone = way == 6 || (way == 7 && frame / 50 % 2);
+  const int64_t waited = soft_finish();
+  static bool alone_before;
+  FILE *f = scout_log_file();
+  // The picture of the frame before, when both cores drew it: microseconds of the first and of the second core, waiting
+  const int64_t us0 = soft_us[0], us1 = soft_us[1];
+  if (way != 6 && stride && frame && frame % stride == 1 && !alone_before)
+    d3_host_picture(picture, soft_w, soft_h, frame - 1);
+  soft_us[0] = soft_us[1] = 0;
+  soft_next = 0;
+  soft_job = &l;
+  const uint32_t t0 = d3_ticks();
+  if (alone) {
+    soft_bands(0);
+    if (stride && frame % stride == 0)
+      d3_host_picture(picture, soft_w, soft_h, frame);
+  }
+  const uint32_t t1 = d3_ticks();
+  if (f) {
+    fprintf(f, "Q %d polys %d edges %d lost %d add %u | %s %d %d %d", frame, l.polys, l.edges, l.lost,
+            (unsigned)(soft_ticks / d3_ticks_per_us()), alone ? "alone" : "both", alone ? (int)soft_us[0] : (int)us0,
+            alone ? 0 : (int)us1, (int)waited);
+#ifndef __riscv
+    const RCounts &a = bands[0].n, &b = bands[1].n;
+    fprintf(f, " | visible %u hidden %u keyed %u blended %u spans %u pieces %u bandpolys %u ki %u", a.visible + b.visible,
+            a.hidden + b.hidden, a.keyed + b.keyed, a.blended + b.blended, a.spans + b.spans, a.pieces + b.pieces, a.polys + b.polys,
+            (unsigned)(t1 - t0) / 1000);
+    bands[0].n = bands[1].n = {};
+#endif
+    fprintf(f, "\n");
+  }
+#ifndef __riscv
+  static const long dump = getenv("D3_DRAW_DUMP") ? atol(getenv("D3_DRAW_DUMP")) : -1;
+  if (f && frame == dump)
+    for (int i = 0; i < l.polys; i++) {
+      const RPoly &p = l.poly[i];
+      fprintf(f, "D %d kind %d alpha %d a4444 %d depth %d lm %d tex %p size %d %d levels %d rows %d %d corners %d\n", i, p.kind,
+              p.alpha, p.a4444, p.depth, p.lm != nullptr, (const void *)p.tex, p.tex ? 1 << p.us : 0, p.tex ? 1 << p.vs : 0,
+              p.levels, l.rows[i].top, l.rows[i].bottom, p.nv);
+    }
+#endif
+  (void)t0, (void)t1;
+  if (!alone) {
+    d3_host_other_core_start(soft_other, nullptr);
+    soft_running = true;
+    filling ^= 1;
+  }
+  alone_before = alone;
+  soft[filling].polys = soft[filling].edges = soft[filling].lost = 0;
+  soft_ticks = 0;
+  frame++;
+}
+
 void on_other_core(void *list) { other_us = draw<RGB>(*(List *)list, counts, copy_us); }
 } // namespace
 
@@ -292,7 +414,13 @@ bool d3_draw_on() {
   }
   if (way < 0) {
     way = getenv("D3_DRAW") ? atoi(getenv("D3_DRAW")) : 0;
-    if (way) {
+    if (way >= 5) {
+      picture = (uint16_t *)malloc(W * H * 2);
+      if (!picture || !soft_start()) {
+        d3_host_log("draw test: no memory");
+        way = 0;
+      }
+    } else if (way) {
       for (int i = 0; i < (way > 1 ? 2 : 1); i++)
         lists[i] = {(Poly *)malloc(MAX_POLYS * sizeof(Poly)), (D3DrawVert *)malloc(MAX_VERTS * sizeof(D3DrawVert)), 0, 0, 0};
       picture = (uint16_t *)malloc(W * H * 2);
@@ -308,7 +436,54 @@ bool d3_draw_on() {
   return way > 0;
 }
 
+#ifndef __riscv
+// D3_DRAW_CAPTURE=n: every n-th frame's polygons as they come in, with their textures, to frame<n>.cap for tools/rv/run.sh
+#include <map>
+#include <string>
+#include <vector>
+#include "d3_host.h"
+static std::vector<uint8_t> cap_faces, cap_blob;
+static std::map<const void *, uint32_t> cap_at;
+static int cap_polys, cap_frame;
+static uint32_t cap_data(const uint16_t *t, size_t bytes) {
+  if (!t)
+    return 0;
+  const auto [i, fresh] = cap_at.insert({t, cap_blob.size() + 16});
+  if (fresh)
+    cap_blob.insert(cap_blob.end(), (const uint8_t *)t, (const uint8_t *)t + bytes), cap_blob.resize((cap_blob.size() + 127) & ~127);
+  return i->second;
+}
+static void capture(const D3DrawVert *v, int nv, D3DrawFace f) {
+  size_t bytes = 0;
+  for (int i = 0; i < std::max(1, f.levels); i++)
+    bytes += (f.tw >> i) * (f.th >> i) * 2;
+  f.tex = (const uint16_t *)(uintptr_t)cap_data(f.tex, bytes);
+  f.lm = (const uint16_t *)(uintptr_t)cap_data(f.lm, f.lw * f.lw * 2);
+  cap_faces.insert(cap_faces.end(), (uint8_t *)&nv, (uint8_t *)(&nv + 1));
+  cap_faces.insert(cap_faces.end(), (uint8_t *)&f, (uint8_t *)(&f + 1));
+  cap_faces.insert(cap_faces.end(), (const uint8_t *)v, (const uint8_t *)(v + nv));
+  cap_polys++;
+}
+static void capture_flip(int every) {
+  if (cap_frame % every == 0) {
+    FILE *f = fopen((std::string(d3_host_dir()) + "/frame" + std::to_string(cap_frame) + ".cap").c_str(), "wb");
+    const uint32_t head[4] = {(uint32_t)cap_polys, (uint32_t)cap_blob.size(), 0, 0};
+    fwrite(head, 4, 4, f), fwrite(cap_blob.data(), 1, cap_blob.size(), f), fwrite(cap_faces.data(), 1, cap_faces.size(), f);
+    fclose(f);
+  }
+  cap_faces.clear(), cap_blob.clear(), cap_at.clear(), cap_polys = 0, cap_frame++;
+}
+static int cap_step() { static const int n = getenv("D3_DRAW_CAPTURE") ? atoi(getenv("D3_DRAW_CAPTURE")) : 0; return n; }
+#endif
+
+bool d3_draw_alone() { return way >= 5; }
+void d3_draw_finish() { soft_finish(); }
+
 void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &f) {
+#ifndef __riscv
+  if (cap_step() && cap_frame % cap_step() == 0)
+    capture(v, nv, f);
+#endif
   const uint32_t start = d3_ticks();
   List &l = lists[filling];
   // near plane, at half a unit: the only one that a division needs
@@ -329,6 +504,19 @@ void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &f) {
       for (unsigned k = 0; k < sizeof(D3DrawVert) / sizeof(float); k++)
         o[k] = fa[k] + (fb[k] - fa[k]) * t;
     }
+  }
+  if (way >= 5) {
+    const float sx = soft_w / (float)W, sy = soft_h / (float)H;
+    for (int i = 0; i < n; i++) {
+      const float q = 1 / in[i].q;
+      if (f.world)
+        in[i].x = (in[i].x * q + 1) * f.half_w, in[i].y = (1 - in[i].y * q) * f.half_h;
+      in[i].x *= sx, in[i].y *= sy, in[i].q = q;
+    }
+    if (n >= 3)
+      r_add(soft[filling], in, n, f, soft_w, soft_h);
+    soft_ticks += (uint32_t)(d3_ticks() - start);
+    return;
   }
   if (n >= 3) {
     float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
@@ -357,6 +545,16 @@ void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &f) {
 }
 
 void d3_draw_flip() {
+#ifndef __riscv
+  if (cap_step())
+    capture_flip(cap_step());
+#endif
+  if (way >= 5) {
+    const int old = d3_part(P_RENDER);
+    soft_flip();
+    d3_part(old);
+    return;
+  }
   static int frame;
   static const int stride = getenv("D3_DRAW_PICS") ? atoi(getenv("D3_DRAW_PICS")) : 0;
   const int part = d3_part(P_RENDER);

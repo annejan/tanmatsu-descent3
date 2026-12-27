@@ -58,6 +58,20 @@ static void lm_uv(D3DrawVert &d, const PosColorUV2Vertex &s) { d.lu = s.uv1.s, d
 static const tex_array &uv_of(const PosColorUVVertex &s) { return s.uv; }
 static const tex_array &uv_of(const PosColorUV2Vertex &s) { return s.uv0; }
 
+// Does a 1555 texture have holes? Looked at once, and again when the game has changed it. A face whose alpha type allows
+// holes but whose texture has none is drawn as a solid one: that is most of a level.
+static uint8_t holes[MAX_BITMAPS]; // 0: not known, 1: no, 2: yes
+static bool has_holes(int handle, const uint16_t *t, int n) {
+  uint8_t &h = holes[handle];
+  if (!h) {
+    uint16_t all = 0x8000;
+    for (int i = 0; i < n; i++)
+      all &= t[i];
+    h = all ? 1 : 2;
+  }
+  return h == 2;
+}
+
 template <typename V> static void hand_over(const V *v, uint32_t nv) {
   if (dirty && !passthru)
     refresh();
@@ -78,7 +92,13 @@ template <typename V> static void hand_over(const V *v, uint32_t nv) {
   if (gpu_state.cur_texture_type != TT_FLAT && bound[0] >= 0 && (f.tex = bm_data(bound[0], 0))) {
     f.tw = bm_w(bound[0], 0), f.th = bm_h(bound[0], 0);
     f.a4444 = GameBitmaps[bound[0]].format == BITMAP_FORMAT_4444;
-    f.key = !f.a4444 && gpu_state.cur_alpha_type != AT_ALWAYS;
+    f.key = !f.a4444 && gpu_state.cur_alpha_type != AT_ALWAYS &&
+            (!d3_draw_alone() || has_holes(bound[0], f.tex, f.tw * f.th));
+    // Down to 8 texels: a smaller level saves nothing
+    if (GameBitmaps[bound[0]].flags & BF_MIPMAPPED)
+      for (int s = f.tw < f.th ? f.tw : f.th; s > 8; s >>= 1)
+        f.levels++;
+    f.levels++;
   }
   if (std::is_same<V, PosColorUV2Vertex>::value && bound[1] >= 0 && (f.lm = lm_data(bound[1])))
     f.lw = lm_w(bound[1]);
@@ -94,7 +114,7 @@ template <typename V> static void polygon(const V *v, uint32_t nv) {
   d3_null.verts += nv;
   if (d3_draw_on())
     hand_over(v, nv);
-  if (passthru)
+  if (passthru || d3_draw_alone())
     return;
   if (dirty)
     refresh();
@@ -140,6 +160,8 @@ void gpu_BindTexture(int handle, int map_type, int slot) {
   } else {
     data = bm_data(handle, 0);
     w = bm_w(handle, 0);
+    if (GameBitmaps[handle].flags & (BF_CHANGED | BF_BRAND_NEW))
+      holes[handle] = 0;
     GameBitmaps[handle].flags &= ~(BF_CHANGED | BF_BRAND_NEW);
   }
   if (same || !data)

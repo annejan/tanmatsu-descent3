@@ -65,3 +65,4 @@ if(NOT D3_DOUBLE)
     set_source_files_properties(${D3_FLOAT_SOURCES} PROPERTIES COMPILE_FLAGS
         "-O3 -fsingle-precision-constant -fno-math-errno -include ${D3_HERE}/port/plugin/d3_float.h")
 endif()
+set_source_files_properties(${D3_HERE}/port/plugin/d3_raster.cpp PROPERTIES COMPILE_FLAGS "-O3 -fsingle-precision-constant -fno-math-errno")
