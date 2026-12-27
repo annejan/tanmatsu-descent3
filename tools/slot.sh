@@ -63,6 +63,16 @@ for l in 1 8; do
           echo D3_DRAW=$draw; echo D3_DRAW_FROM=$from; } > work/slot/d3run-$l-draw$draw.txt
     done
 done
+# The renderer on both cores with the panel: 5 for the bar, 7 for one core and two in turns, small: 320x192
+for l in 1 8; do
+    from=125; [ $l = 1 ] || from=108
+    for way in both turns small; do
+        draw=5; [ $way != turns ] || draw=7
+        { settings $l 8 60 5 | sed 's/^D3SCOUT_PLAN=.*/D3SCOUT_PLAN=wait:20,fly:500:60,exit/'
+          echo D3_DRAW=$draw; echo D3_DRAW_FROM=$from; echo D3_SHOW=1; echo D3SCOUT_HASH=10; echo D3_DRAW_PICS=100
+          [ $way != small ] || { echo D3_DRAW_W=320; echo D3_DRAW_H=192; }; } > work/slot/d3run-$l-$way.txt
+    done
+done
 echo 720 > work/slot/autotest.txt
 [ ! -f build/tanmatsu/d3.plg ] || cp build/tanmatsu/d3.plg work/slot/
 ls -l work/slot

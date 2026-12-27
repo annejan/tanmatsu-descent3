@@ -74,13 +74,13 @@ AL void shade_c(uint16_t *out, uint16_t *texel, const Shade &j, int halves) {
     out[i] = (uint16_t)(((t & 0x7c00) * r >> 13 & 0xf800) | ((t & 0x3e0) * g >> 13 & 0x7e0) | (t & 31) * b >> 13);
   }
 }
-// c over d, both 565. a: the weight of c, 0 to 32, one for each pixel.
+// c over d, both 565. a: the weight of c, 0 to 32, one for each pixel. Rounded, or many layers of smoke would turn yellow.
 AL void over_c(uint16_t *d, const uint16_t *c, const uint16_t *a) {
   for (int i = 0; i < 16; i++) {
     const uint32_t m = a[i], o = 32 - m;
-    d[i] = (uint16_t)((((c[i] & 0xf800) * m >> 5) + ((d[i] & 0xf800) * o >> 5) & 0xf800) |
-                      (((c[i] & 0x7e0) * m >> 5) + ((d[i] & 0x7e0) * o >> 5) & 0x7e0) |
-                      (((c[i] & 31) * m >> 5) + ((d[i] & 31) * o >> 5)));
+    d[i] = (uint16_t)((((c[i] & 0xf800) * m >> 5) + ((d[i] & 0xf800) * o >> 5) + 0x400 & 0xf800) |
+                      (((c[i] & 0x7e0) * m >> 5) + ((d[i] & 0x7e0) * o >> 5) + 16 & 0x7e0) |
+                      ((c[i] & 31) * m + (d[i] & 31) * o + 16) >> 5);
   }
 }
 #ifdef __riscv
@@ -176,17 +176,20 @@ AL void next_line(Shade &j, const Shade &add) {
                    : "memory");
 }
 AL void over_p(uint16_t *d, const uint16_t *c, const uint16_t *a) {
-  static const uint16_t table[4] __attribute__((aligned(16))) = {0xf800, 0x7e0, 0x1f, 32};
+  static const uint16_t table[9] __attribute__((aligned(16))) = {32, 0xf800, 0x400, 0x7e0, 16, 0x1f, 1024, 16, 1};
   const uint16_t *m = table;
 #define PART                                                                                                           \
-  "esp.andq q5, q0, q7\n esp.andq q6, q1, q7\n esp.vmul.u16 q5, q5, q2\n esp.vmul.u16 q6, q6, q3\n"                    \
-  "esp.vadd.u16 q5, q5, q6\n"
+  "esp.vldbc.16.ip q7, %[m], 2\n esp.andq q5, q0, q7\n esp.andq q6, q1, q7\n esp.vmul.u16 q5, q5, q2\n"                \
+  "esp.vmul.u16 q6, q6, q3\n esp.vadd.u16 q5, q5, q6\n esp.vldbc.16.ip q6, %[m], 2\n esp.vadd.u16 q5, q5, q6\n"        \
+  "esp.andq q5, q5, q7\n"
 #define OVER8                                                                                                          \
-  "esp.vld.128.ip q0, %[c], 16\n esp.vld.128.ip q1, %[d], 0\n esp.vld.128.ip q2, %[a], 16\n"                           \
-  "esp.vsub.s16 q3, q3, q2\n esp.vldbc.16.ip q7, %[m], 2\n" PART "esp.andq q4, q5, q7\n esp.vldbc.16.ip q7, %[m], 2\n" \
-  PART "esp.andq q5, q5, q7\n esp.vldbc.16.ip q7, %[m], 2\n esp.orq q4, q4, q5\n" PART                                \
-  "esp.vldbc.16.ip q3, %[m], -6\n esp.orq q4, q4, q5\n esp.vst.128.ip q4, %[d], 16\n"
-  __asm__ volatile("esp.movx.w.sar %[sar]\n addi %[m], %[m], 6\n esp.vldbc.16.ip q3, %[m], -6\n" OVER8 OVER8
+  "esp.vldbc.16.ip q3, %[m], 2\n esp.vld.128.ip q0, %[c], 16\n esp.vld.128.ip q1, %[d], 0\n"                           \
+  "esp.vld.128.ip q2, %[a], 16\n esp.vsub.s16 q3, q3, q2\n" PART "esp.orq q4, q5, q5\n" PART "esp.orq q4, q4, q5\n"    \
+  "esp.vldbc.16.ip q7, %[m], 2\n esp.andq q0, q0, q7\n esp.andq q1, q1, q7\n esp.vldbc.16.ip q7, %[m], 2\n"            \
+  "esp.vmul.u16 q2, q2, q7\n esp.vmul.u16 q3, q3, q7\n esp.vmul.u16 q0, q0, q2\n esp.vmul.u16 q1, q1, q3\n"            \
+  "esp.vldbc.16.ip q7, %[m], 2\n esp.vadd.u16 q0, q0, q1\n esp.vadd.u16 q0, q0, q7\n"                                  \
+  "esp.vldbc.16.ip q7, %[m], -16\n esp.vmul.u16 q0, q0, q7\n esp.orq q4, q4, q0\n esp.vst.128.ip q4, %[d], 16\n"
+  __asm__ volatile("esp.movx.w.sar %[sar]\n" OVER8 OVER8
                    : [d] "+cr"(d), [c] "+cr"(c), [a] "+cr"(a), [m] "+cr"(m)
                    : [sar] "cr"(5)
                    : "memory");
@@ -268,6 +271,9 @@ AL void corner(const RPoly &p, float x, float y, Corner &c, bool lightmap) {
   else
     for (int i = 0; i < 3; i++)
       c.light[i] = (int)(unit(p.l[i].at(x, y)) * 16384);
+  // The steps between corners are rounded: up to 36 too low at the end of a block. Below zero would be very bright.
+  for (int i = 0; i < 3; i++)
+    c.light[i] = imax(c.light[i], 64);
 }
 
 #ifdef __riscv
