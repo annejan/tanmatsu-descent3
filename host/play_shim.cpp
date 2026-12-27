@@ -116,6 +116,8 @@ void vTaskDelete(TaskHandle_t t) {
 }
 void vTaskDelay(TickType_t ticks) { usleep(ticks * 1000); }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return (TaskHandle_t)pthread_self(); }
+TaskHandle_t xTaskGetHandle(const char *) { return (TaskHandle_t)pthread_self(); } // only for its priority
+void vTaskPrioritySet(TaskHandle_t, unsigned) {}
 
 // ---- the badge ----
 static QueueHandle_t bsp;

@@ -1,0 +1,17 @@
+# as level.txt, for the levels without a briefing: 5 and 12
+until Found 0 pilots @30
+wait 1500
+type badge
+tap 1c
+wait 1500
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 6000
+pic a
+until ship: @40
+until view 1 @100
+bar L 500
+pic level
+power

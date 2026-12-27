@@ -11,6 +11,8 @@ BaseType_t xTaskCreatePinnedToCore(void (*f)(void*), const char* name, unsigned 
 void vTaskDelete(TaskHandle_t t);
 void vTaskDelay(TickType_t ticks);
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
+TaskHandle_t xTaskGetHandle(const char *name);
+void vTaskPrioritySet(TaskHandle_t task, unsigned priority);
 #ifdef __cplusplus
 }
 #endif

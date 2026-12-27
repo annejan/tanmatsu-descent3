@@ -281,6 +281,84 @@ Read with `PICS=100 python3 tools/drawsum.py frames.txt`. Sound is mixed but doe
   itself with the real samples. The sanitizer reports nothing. Estimate: level 8 47.4 to 44.9 ms (21.1 to 22.3 a second),
   level 1 no gain (43.0): its core 1 is the busy one.
 
+## Badge results, 2026-12-27, 23:47 to 23:55: both cores, panel on
+
+Three runs of the frozen build, all ended by themselves. Data and pictures in `work/slot5`. Vector code equal to C, panel on. Time from picture to
+picture on the flight of 500 pictures, without the pictures that were saved to the card:
+
+| | Level 1 | Level 8 | Bar |
+|---|---|---|---|
+| Mean | 46.0 ms, 21.7 a second | 54.2 ms, 18.4 a second | 20 a second in both |
+| Median | 42.9 | 51.3 | |
+| 90% under | 61.4 | 65.8 | 66 |
+| Core 1 (drawing and sound) | 43.1 | 47.7 | |
+| Core 0 drawing | 8.6 | 2.4 | |
+| Estimate before | 43.0 | 44.9 | |
+| Lowest free PSRAM | 9.3 MB | 5.0 MB | |
+
+**Level 1 passes, level 8 misses the bar by 1.6 pictures a second**: one more round on core 0, by the rule above. The state hashes are equal to
+those of the slot of 03:31 (187 of 187). Nobody pressed a key: the keyboard's task had priority 7, but no key was seen.
+
+**The price of two cores in one PSRAM.** Level 8 ran twice, once with both cores always and once in turns, so 239 pictures were made both ways:
+
+| ms a picture | Alone | Together | Factor |
+|---|---|---|---|
+| Drawing | 30.6 | 44.7 | 1.46 |
+| Engine, without the sound | 45.6 | 52.0 | 1.14 |
+
+The estimate had 1.2 and 1.04. Against slot 4's engine times the factor is 1.19 in level 1 and 1.20 in level 8. The panel (PPA) is in these figures.
+`tools/twocores5.py` now starts from the measured times of both cores, with no simulator: it gives 45.4 and 53.4 ms where 46.2 and 54.3 were
+measured, 1.7% low. `tools/twocores.py` with `SHARE=1.46 ENGINE=1.14` is right on average and 8% off for each level, in opposite directions.
+
+## The play build, 2026-12-28
+
+The game for a person: `make build DEVICE=tanmatsu PLAY=1` (folder `build/tanmatsu-play`, app `com.annejan.descent3.play`), and
+`host/build.sh play` on the PC. The measuring build stays as it is. On the card in `/sd/descent3`: the full game files (`MANIFEST-descent3.txt` in the
+staging folder), and the plugin of the same build as `d3play.plg`. An optional `d3play.txt` adds to the settings, as `d3run.txt` does.
+
+Controls, from tanmatsu-descent2 (the bindings are in `Controller_needs[]`, `Descent3/Controls.cpp`, and can be changed in the game's own menu):
+
+| | Badge or USB keyboard | USB pad | USB mouse |
+|---|---|---|---|
+| Pitch, turn | arrows | right stick, up is nose up | move |
+| Forward, back | W, S | left stick up, down | |
+| Slide left, right | A, D, or right space bar with the arrows | left stick, d-pad | |
+| Slide up, down | C, X | d-pad | |
+| Bank | Q, E | shoulders | |
+| Primary, secondary weapon | left, middle space bar | A or right trigger, B or left trigger | left, right |
+| Flare, afterburner | F, left Shift | Y, X | middle, - |
+| Next primary, secondary weapon | comma, period | stick buttons | wheel |
+| Automap, rear view, headlight, countermeasure | Tab, R, H, B | Select | |
+| Menu | Esc | Start; in menus d-pad, A and B | |
+| Options, save, load, help | F2, Alt+F2, Alt+F3, F1 | | |
+| Volume; frame rate; launcher | volume keys; F6 (purple diamond); power button | | |
+
+What it needed beside the input (`port/play/`, `port/plugin/d3_sdl_input.cpp`):
+
+- The menus are made for 640 x 480. They get a picture of that size, one buffer in the memory of the flight's three, in bands of 7 lines.
+  Options, help, save, load and the guide-bot menu open at that size in flight too.
+- Lines, filled rectangles, clears and small views, which the measuring build leaves out. Where the engine clears the depth (cockpit, small
+  view, automap), the next faces get the next range of the same depth buffer (`r_pass()`), so what they hide is still not drawn.
+- The scripts of all levels: the measuring build has those of levels 1 and 8 only, and no level can be finished without its script. All in, they
+  take 1.8 MB. Loading only the level's own one would give most of that back to level 8.
+- 4200 bitmaps instead of 3400: a briefing loads its own while the last level still has its bitmaps.
+- Sound: a ring of 8192 frames, filled to 1.5 pictures' time ahead, resampled to the codec's counted rate.
+
+Tests on the PC (`host/play.sh <folder> <scripts>`, scripts in `host/keys/`, `host/ship.py` for the ship's answer): the real `d3_input.c` and
+`d3_sound.c` run on `host/play_shim.cpp`, which puts scancodes and navigation events in the BSP's queue. `host/levels.sh` starts every
+level of the campaign, 1 to 15 and the two secret ones: each finds its script. The training level starts from the menu. The address sanitizer
+(`host/build.sh play-asan`) reports nothing over a flight, menus, options, save, load and the map. The lowest free PSRAM in the
+PC's count, with the bigger plugin: 5.3 MB in level 1, 3.2 in level 8, 1.8 in level 7, while a level loads. So the scripts have to go to the level's
+own one before the late levels are safe.
+
+The measuring build from the same sources is the frozen one, except that `rend_GetPixel()` ("return 0") stands after two neighbours instead of before
+them: same size, 80 words differ (the app's hash, that function, and the addresses that point there). The app differs in its build time and hashes only.
+`work/play` has the app and `d3play.plg` of one build, checksums in `work/play.sha256`. The port kit's two USB tasks have priority 2, under the
+drawing; `usb_task()` in `d3_input.c` puts them at 6. The effect on a pad or mouse is not measured.
+
+Not tested on the badge: everything of the play build. Known: the first press of W or S does nothing in the opening shot of a level; films are
+not played; the number of missiles stands over the weapon's name at this size, in the measuring build too.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
@@ -343,3 +421,11 @@ Read with `PICS=100 python3 tools/drawsum.py frames.txt`. Sound is mixed but doe
 - To move a mixer to the other core without a race, split it: the game thread advances every sound and notes the pieces (pointer, start, length, volumes), and the other core only adds them. Copy the pieces of streams, and finish before samples are freed. State and sound were equal bit for bit, where a mixer thread as on a PC makes "is it still playing" depend on timing. Source: patch 45, port/plugin/d3_mix.cpp. Badge: not yet. Belongs: audio.md.
 - A silent test folder (samples are zeros) proves nothing about sound: compare the sound's hash with the real samples. Source: tools/cardfolder.py --silent. Badge: no. Belongs: diagnostics.md.
 - exit() of a C++ game runs its atexit handlers, which may play the game's scripts on half-freed objects. On the badge go straight to the launcher. Source: upstream Descent3/object.cpp FreeAllObjects(). Badge: no. Belongs: diagnostics.md.
+- Two cores in one PSRAM cost more than the usual 20%. Descent 3 at 400x240 with the panel on: the drawing took 1.46 times as long beside the engine, and the engine 1.14 times. With 1.2 and 1.04 level 8 was estimated at 44.9 ms and measured at 54.2; level 1 at 43.0 and 46.0. So estimate with 1.45 and 1.15, or let the test build do the same scene in turns (50 pictures with both cores, 50 with one) and take the factors from it. After that, estimate from times that were measured with both cores busy. Source: NOTES.md "Badge results, 23:47", tools/twocores5.py. Badge: yes. Belongs: choosing.md, symptoms/6-slow.md.
+- Set the bar in writing before the measurement, with the action for each outcome. Here 18.4 pictures a second fell between "worth playing" (20) and "stop" (15), and the next step was already decided. Source: NOTES.md "The bar". Badge: yes. Belongs: choosing.md.
+- A build that measures two levels is not a build that plays: the play build needed the scripts of all levels, menus at 640 x 480, lines and rectangles, and full game files instead of cut ones. List what the measuring build leaves out when you make it. Source: NOTES.md "The play build". Badge: no. Belongs: choosing.md.
+- An engine that clears the depth buffer between two worlds (cockpit over the level, small view, automap) needs no second pass in a renderer that draws the solid faces from last to first: give each pass the next range of the same depth buffer. It costs nothing, and what the cockpit hides is still not drawn. Source: d3_raster.cpp r_pass(). Badge: no. Belongs: symptoms/6-slow.md.
+- Play a port on the PC through the badge's own input code: stand-ins for FreeRTOS queues, the BSP queue and the HID state take 300 lines, a text file plays the person ("tap 1c", "until Game paused"), and a line with the ship's speed each quarter second shows what every key does. It found a menu cut off at 400 x 240 and a pad that could not leave the map. Source: host/play_shim.cpp, host/keys/. Badge: no. Belongs: diagnostics.md.
+- The port kit's USB tasks ("usb_events", "hid_events") have priority 2 on core 1. A renderer that fills core 1 at priority 4 leaves them the gaps between two pictures only. Raise them with the key task, above the drawing. Source: d3_input.c usb_task(). Badge: no, found by reading. Belongs: symptoms (stuck or late keys).
+- To prove that a second variant leaves the first alone, build the first again and compare the files with `cmp -l`: with the build time and hashes aside, every other word must have a reason. It takes a minute to read and is stronger than a run. Source: NOTES.md "The play build". Badge: no. Belongs: diagnostics.md.
+- A wait loop with `pgrep -f name` in a shell command finds its own command line and never ends. Wait for the task's end or for a line in its output. Source: this session. Badge: no. Belongs: SKILL.md, working method.

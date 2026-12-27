@@ -45,7 +45,11 @@ void d3_host_log_sync(void) { fflush(stdout); }
 // What the heap holds, for the memory lines of the log: "PSRAM free" is what would be left of HEAP_ROOM, the
 // badge's 32 MB less the plugin's area, the engine's stack, the frame buffer and the app's own static data.
 #include <malloc.h>
+#ifdef D3_PLAY
+#define HEAP_ROOM ((23600u - 1216) * 1024) // its plugin holds the scripts of all levels (Makefile, D3_PLUGIN_AREA_KB)
+#else
 #define HEAP_ROOM (23600u * 1024)
+#endif
 static unsigned heap_most;
 static unsigned heap_now() {
   const struct mallinfo2 m = mallinfo2();

@@ -256,6 +256,16 @@ static void usb_task(void* arg) {
             bsp_power_set_usb_host_boost_enabled(false);
         }
     }
+    // The port kit gives its two USB tasks priority 2 on core 1, which the drawing (4) can fill
+    const char* const names[] = {"usb_events", "hid_events"};
+    for (int i = 0; i < 2 && err == ESP_OK; i++) {
+        const TaskHandle_t task = xTaskGetHandle(names[i]);
+        if (task != NULL) {
+            vTaskPrioritySet(task, 6);
+        } else {
+            ESP_LOGW(TAG, "No task \"%s\": the pad and the mouse can be late", names[i]);
+        }
+    }
     ESP_LOGI(TAG, "USB host: %s", esp_err_to_name(err));
     atomic_store(&hid_started, err == ESP_OK);
     vTaskDelete(NULL);

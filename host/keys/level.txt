@@ -1,0 +1,18 @@
+# a level named in the settings (-mission d3 -loadlevel n): past its briefing, half a second of fire, out
+until Found 0 pilots @30
+wait 1500
+type badge
+tap 1c
+wait 1500
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 6000
+pic a
+tap 1
+until ship: @40
+until view 1 @100
+bar L 500
+pic level
+power
