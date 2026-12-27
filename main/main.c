@@ -54,7 +54,9 @@ static esp_err_t mount_sd_card(void) {
 }
 
 void app_main(void) {
+#ifndef D3_PLAY
     d3_autotest_guard();
+#endif
     // A watchdog reset can come without a record: that run is over too.
     const bool crashed = tpk_crashlog_pending() || tpk_crashlog_previous_reset_crashed();
 
@@ -108,8 +110,10 @@ void app_main(void) {
         return;
     }
 
+#ifndef D3_PLAY
     d3_autotest_load();
-    d3_screen_show("Loading the engine...", "Goes back to the launcher by itself");
+#endif
+    d3_screen_show("Loading the engine...", D3_FOOTER);
     tpk_sdlog_flush();
     d3_tanmatsu_start();
 }

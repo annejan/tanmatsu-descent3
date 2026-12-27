@@ -7,6 +7,8 @@
 #include <stdint.h>
 
 void d3_mix_frame(int blocks); // the sound of blocks x 16 ms
+int d3_mix_blocks();           // the play build: how many blocks the speaker lacks
+void d3_mix_menu();            // the play build: sound while no game frame runs
 void d3_mix_help();            // from the drawing: does the sum if one waits and nobody has begun it
 void d3_mix_finish();          // the sum of this frame is done
 uint32_t d3_mix_us();          // what the last sum took, 0 when this core did it with the game

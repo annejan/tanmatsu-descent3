@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "d3_mix.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -26,8 +27,10 @@ void sum_up() {
   memset(sum, 0, used * sizeof *sum);
   Mix_later_run(later, sum);
   us = (uint32_t)(d3_host_us() - t);
+#ifdef D3_PLAY
+  d3_host_sound(sum, used / 2); // from here on either core, but only one at a time makes a sum
+#endif
 }
-// Here the sound will go to the speaker
 void ready() {
 #ifndef __riscv
   for (int i = 0; i < used; i++)
@@ -85,9 +88,31 @@ void d3_mix_frame(int blocks) {
     blocks -= n;
     if (state)
       state->store(WAITS, std::memory_order_release);
-    else
+    else {
       us = 0, ready();
+#ifdef D3_PLAY
+      d3_host_sound(sum, used / 2);
+#endif
+    }
   }
 }
+
+#ifdef D3_PLAY
+// The speaker takes the sound at its own pace, so the blocks of a picture are what it lacks, not what the clock says. A
+// sum is ready up to one picture after it is asked for, and must last until the next one: that is the level to hold.
+int d3_mix_blocks() {
+  static int64_t before;
+  static float longest = 40000; // microseconds between two pictures, falls back slowly after a long one
+  const int64_t now = d3_host_us();
+  const float gap = before ? (float)(now - before) : 0;
+  before = now;
+  longest = std::max(longest * .98f, std::min(gap, 120000.f));
+  d3_mix_finish();
+  const int level = (int)((longest * 1.5f + 20000) * (D3_SOUND_RATE / 1e6f));
+  const int lacks = level - d3_host_sound_waiting();
+  return lacks <= 0 ? 0 : std::min((lacks + BLOCK / 2 - 1) / (BLOCK / 2), +BLOCKS);
+}
+void d3_mix_menu() { d3_mix_frame(d3_mix_blocks()); }
+#endif
 uint32_t d3_mix_us() { return us; }
 uint32_t d3_mix_hash() { return hash; }

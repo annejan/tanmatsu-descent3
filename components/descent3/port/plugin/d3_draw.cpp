@@ -36,6 +36,7 @@ FILE *scout_log_file();
 
 namespace {
 constexpr int W = 400, H = 240, BAND = 24, STEP = 16;
+constexpr int MENU_W = 640, MENU_H = 480; // the play build
 constexpr int MAX_POLYS = 6000, MAX_VERTS = 26000;
 enum { FLAT, TEX, MONO, RGB, WAYS };
 
@@ -291,6 +292,7 @@ template <int WAY> int64_t draw(const List &list, Counts &n, int64_t &copy) {
 RList soft[2];
 RBand bands[2];
 int soft_w = W, soft_h = H;
+int screen_w = W, screen_h = H; // what the engine draws for: the picture's size, or it is scaled to that
 int *soft_next; // the band that nobody has taken yet; both cores count it, so in internal memory
 bool soft_running;
 int64_t soft_us[2];
@@ -300,14 +302,14 @@ uint64_t soft_ticks;
 
 void soft_bands(int core) {
   const int64_t start = d3_host_us();
-  const int all = (soft_h + R_BAND - 1) / R_BAND;
+  const int all = (soft_h + R_LINES - 1) / R_LINES;
   for (int i; (i = __atomic_fetch_add(soft_next, 1, __ATOMIC_ACQ_REL)) < all;) {
     RBand &b = bands[core];
-    const int y0 = i * R_BAND;
+    const int y0 = i * R_LINES;
     if (core) // the sound before the picture: the game may wait for it
       d3_mix_help();
     r_band(*soft_job, b, y0, soft_w, soft_h);
-    r_copy(picture + y0 * soft_w, b.color, soft_w * std::min(R_BAND, soft_h - y0));
+    r_copy(picture + y0 * soft_w, b.color, soft_w * std::min(+R_LINES, soft_h - y0));
   }
   if (core)
     d3_mix_help();
@@ -338,9 +340,20 @@ bool soft_start() {
     if (!b.color || !b.depth || !b.bare)
       return false;
   }
+#ifdef D3_PLAY
+  if (!d3_host_panel_sizes(pictures, 3, soft_w, soft_h, MENU_W, MENU_H, true))
+    return false;
+#else
   if (!d3_host_panel(pictures, 3, soft_w, soft_h, getenv("D3_SHOW") && atoi(getenv("D3_SHOW"))))
     return false;
+#endif
   picture = pictures[0];
+#ifdef D3_PLAY
+  const int w = screen_w, h = screen_h; // set before there was anything to draw with
+  screen_w = W, screen_h = H;
+  way = 5;
+  d3_draw_size(w, h);
+#endif
   char line[100];
   snprintf(line, sizeof line, "renderer: %d x %d, %u kB; vector rows that differ from C: %u", soft_w, soft_h,
            (unsigned)(2 * (R_MAX_POLYS * (sizeof(RPoly) + sizeof(RRows)) + R_MAX_VERTS * sizeof(REdge)) / 1000), r_test_vectors(picture));
@@ -373,8 +386,43 @@ void pixels_go(const uint16_t *pixels) {
     }
 }
 
+#ifdef D3_PLAY
+bool fps_on, first_picture;
+void fps() {
+  static int64_t from;
+  static int n, value;
+  const int64_t now = d3_host_us();
+  n++;
+  if (now - from >= 1000000)
+    value = (int)((n * 10000000ll + (now - from) / 2) / (now - from)), n = 0, from = now; // in tenths
+  if (!fps_on)
+    return;
+  static const uint16_t font[10] = {0x7b6f, 0x2c97, 0x73e7, 0x73cf, 0x5bc9, 0x79cf, 0x79ef, 0x7249, 0x7bef, 0x7bcf}; // 3 x 5
+  const int digits[3] = {value / 100 % 10, value / 10 % 10, value % 10};
+  constexpr int S = 2;
+  for (int d = 0; d < 3; d++)
+    for (int y = 0; y < 5 * S; y++)
+      for (int x = 0; x < 3 * S; x++)
+        picture[(4 + y) * soft_w + 4 + d * 4 * S + (d == 2 ? 2 * S : 0) + x] =
+            font[digits[d]] >> (14 - y / S * 3 - x / S) & 1 ? 0xffe0 : 0;
+  for (int y = 4 * S; y < 5 * S; y++)
+    for (int x = 0; x < S; x++)
+      picture[(4 + y) * soft_w + 4 + 8 * S + x] = 0xffe0;
+}
+#endif
+
 void soft_show() {
+#ifdef D3_PLAY
+  fps();
+  d3_host_show_sized(picture, soft_w, soft_h);
+  if (soft_w == MENU_W) { // there is memory for one only
+    while (d3_host_picture_busy(picture))
+      d3_host_sleep_ms(1);
+    return;
+  }
+#else
   d3_host_show(picture);
+#endif
   while (d3_host_picture_busy(picture)) { // three pictures: the next or the one after it is free
     static int now;
     picture = pictures[now = (now + 1) % 3];
@@ -397,6 +445,11 @@ void soft_flip() {
   const int64_t now = d3_host_us();
   const int wall = flip_before ? (int)(now - flip_before) : 0;
   flip_before = now;
+#ifdef D3_PLAY
+  if (first_picture)
+    first_picture = false; // nothing of this size was drawn before
+  else
+#endif
   if (frame && !alone_before && way != 6)
     soft_show();
   soft_us[0] = soft_us[1] = 0;
@@ -447,6 +500,32 @@ void soft_flip() {
 
 void on_other_core(void *list) { other_us = draw<RGB>(*(List *)list, counts, copy_us); }
 } // namespace
+
+#ifdef D3_PLAY
+void d3_draw_fps_toggle() { fps_on = !fps_on; }
+
+// In flight the engine draws for 400 x 240. Its menus are made for 640 x 480 and their letters cannot be read at less:
+// they get a picture of that size, which the panel shows without scaling.
+void d3_draw_size(int w, int h) {
+  if (way < 5) {
+    screen_w = w, screen_h = h;
+    return;
+  }
+  if (w == screen_w && h == screen_h)
+    return;
+  soft_finish();
+  soft[filling].polys = soft[filling].edges = soft[filling].lost = 0; // half a picture of the other size
+  for (const uint16_t *p : pictures)
+    while (d3_host_picture_busy(p))
+      d3_host_sleep_ms(1);
+  screen_w = w, screen_h = h;
+  const bool menu = w > W || h > H;
+  soft_w = menu ? MENU_W : W, soft_h = menu ? MENU_H : H;
+  r_lines = W * R_BAND / soft_w;
+  picture = pictures[0];
+  first_picture = true;
+}
+#endif
 
 // The buffers, before the stores take what memory is left
 void d3_draw_prepare() {
@@ -552,7 +631,7 @@ void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &f) {
     }
   }
   if (way >= 5) {
-    const float sx = soft_w / (float)W, sy = soft_h / (float)H;
+    const float sx = soft_w / (float)screen_w, sy = soft_h / (float)screen_h;
     for (int i = 0; i < n; i++) {
       const float q = 1 / in[i].q;
       if (f.world)

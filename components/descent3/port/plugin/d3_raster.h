@@ -9,6 +9,12 @@
 #include "d3_draw.h"
 
 constexpr int R_MAX_W = 400, R_MAX_H = 240, R_BAND = 12;
+#ifdef D3_PLAY // the menus are 640 x 480: bands of fewer lines in the same memory
+extern int r_lines; // of a band, R_BAND at most
+#define R_LINES r_lines
+#else
+#define R_LINES R_BAND
+#endif
 constexpr int R_MAX_POLYS = 2600, R_MAX_VERTS = 10000;
 
 struct RPlane { // value at (x, y) of something that is linear on the screen

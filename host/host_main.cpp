@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <new>
+#include <vector>
 #include <fcntl.h>
 #include <linux/perf_event.h>
 #include <signal.h>
@@ -22,6 +23,10 @@
 static const char *dir;
 static timespec start;
 static char *stack_low;
+#ifdef D3_PLAY // play_shim.cpp
+void shim_start();
+void shim_log_line(const char *line);
+#endif
 
 extern "C" {
 const char *d3_host_dir(void) { return dir; }
@@ -31,7 +36,11 @@ int64_t d3_host_us(void) {
   return (t.tv_sec - start.tv_sec) * 1000000ll + (t.tv_nsec - start.tv_nsec) / 1000;
 }
 void d3_host_sleep_ms(int ms) { usleep(ms * 1000); }
+#ifdef D3_PLAY
+void d3_host_log(const char *line) { shim_log_line(line); }
+#else
 void d3_host_log(const char *line) { printf("%9.3f %s\n", d3_host_us() / 1e6, line); }
+#endif
 void d3_host_log_sync(void) { fflush(stdout); }
 // What the heap holds, for the memory lines of the log: "PSRAM free" is what would be left of HEAP_ROOM, the
 // badge's 32 MB less the plugin's area, the engine's stack, the frame buffer and the app's own static data.
@@ -113,17 +122,20 @@ void d3_host_other_core_start(void (*work)(void *), void *arg) {
   pthread_create(&other_core, nullptr, other_main, nullptr);
 }
 void d3_host_other_core_wait(void) { pthread_join(other_core, nullptr); }
+static int panel_w, panel_h;
+static const uint16_t *volatile shown;
 bool d3_host_panel(uint16_t **buffers, int n, int w, int h, bool) {
+  panel_w = w, panel_h = h;
   for (int i = 0; i < n; i++)
     if (!(buffers[i] = (uint16_t *)calloc(w * h, 2)))
       return false;
   return true;
 }
-void d3_host_show(const uint16_t *) {}
-bool d3_host_picture_busy(const uint16_t *) { return false; }
-void d3_host_picture(const uint16_t *p, int w, int h, int number) {
-  char name[300];
-  snprintf(name, sizeof name, "%s/pic%05d.ppm", dir, number);
+void d3_host_show(const uint16_t *p) { shown = p; }
+bool d3_host_picture_busy(const uint16_t *) {
+  return false;
+}
+static void save_picture(const uint16_t *p, int w, int h, const char *name) {
   FILE *f = fopen(name, "wb");
   fprintf(f, "P6 %d %d 255\n", w, h);
   for (int i = 0; i < w * h; i++) {
@@ -131,6 +143,11 @@ void d3_host_picture(const uint16_t *p, int w, int h, int number) {
     fwrite(c, 1, 3, f);
   }
   fclose(f);
+}
+void d3_host_picture(const uint16_t *p, int w, int h, int number) {
+  char name[300];
+  snprintf(name, sizeof name, "%s/pic%05d.ppm", dir, number);
+  save_picture(p, w, h, name);
 }
 void d3_host_exit(int code) {
   fflush(nullptr);
@@ -149,6 +166,27 @@ void d3_host_memory(d3_host_memory_t *m) {
   m->stack_left = p - stack_low;
 }
 }
+
+#ifdef D3_PLAY
+extern "C" bool d3_host_panel_sizes(uint16_t **buffers, int n, int w, int h, int big_w, int big_h, bool) {
+  uint16_t *p = (uint16_t *)calloc(1, 2 * (n * w * h > big_w * big_h ? n * w * h : big_w * big_h));
+  for (int i = 0; i < n; i++)
+    buffers[i] = p + i * w * h;
+  return true;
+}
+extern "C" void d3_host_show_sized(const uint16_t *p, int w, int h) { // the panel has it at the next picture
+  static std::vector<uint16_t> copy[2];
+  static int now;
+  copy[now ^= 1].assign(p, p + w * h);
+  panel_w = w, panel_h = h, shown = copy[now].data();
+}
+void shim_show_picture(const char *name) {
+  char path[300];
+  snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
+  if (const uint16_t *p = shown)
+    save_picture(p, panel_w, panel_h, path);
+}
+#endif
 
 // As on the badge (port/app/d3_app.c): new blocks are zero. The engine counts on it in places.
 extern "C" void *__wrap_malloc(size_t n) { return calloc(1, n ? n : 1); }
@@ -173,5 +211,8 @@ int main(int argc, char **argv) {
   dir = realpath(argv[1], nullptr);
   clock_gettime(CLOCK_MONOTONIC, &start);
   paint();
+#ifdef D3_PLAY
+  shim_start();
+#endif
   return d3_engine_main();
 }

@@ -481,7 +481,7 @@ void strips(const RPoly &p, const int16_t *left, const int16_t *right, int y0, i
 AL void poly(const RList &list, const RPoly &p, const RRows &r, const RBand &b, int y0, int w, int h, RCounts &n) {
   const REdge *e = list.edge + p.first;
   D3_NOINIT int16_t left[R_BAND], right[R_BAND];
-  const int from = imax(r.top, y0), to = imin(imin(r.bottom, y0 + R_BAND), h);
+  const int from = imax(r.top, y0), to = imin(imin(r.bottom, y0 + R_LINES), h);
   for (int y = from; y < to; y++)
     left[y - y0] = 0x7fff, right[y - y0] = 0;
   for (int i = 0; i < p.nv; i++) {
@@ -557,16 +557,19 @@ void r_copy(uint16_t *to, const uint16_t *from, unsigned pixels) {
   memcpy(to, from, pixels * sizeof *to);
 }
 
+#ifdef D3_PLAY
+int r_lines = R_BAND;
+#endif
 void r_band(const RList &list, RBand &b, int y0, int w, int h) {
-  clear(b.color, w * R_BAND * sizeof(uint16_t));
-  clear(b.depth, w * R_BAND * sizeof(int32_t));
-  memset(b.bare, 0xff, (w >> 4) * R_BAND * sizeof(uint16_t));
+  clear(b.color, w * R_LINES * sizeof(uint16_t));
+  clear(b.depth, w * R_LINES * sizeof(int32_t));
+  memset(b.bare, 0xff, (w >> 4) * R_LINES * sizeof(uint16_t));
   const RRows *rows = list.rows;
   for (int i = list.polys - 1; i >= 0; i--)
-    if (rows[i].top < y0 + R_BAND && rows[i].bottom > y0 && list.poly[i].kind == R_SOLID)
+    if (rows[i].top < y0 + R_LINES && rows[i].bottom > y0 && list.poly[i].kind == R_SOLID)
       poly(list, list.poly[i], rows[i], b, y0, w, h, b.n);
   for (int i = 0; i < list.polys; i++)
-    if (rows[i].top < y0 + R_BAND && rows[i].bottom > y0 && list.poly[i].kind != R_SOLID)
+    if (rows[i].top < y0 + R_LINES && rows[i].bottom > y0 && list.poly[i].kind != R_SOLID)
       poly(list, list.poly[i], rows[i], b, y0, w, h, b.n);
 }
 

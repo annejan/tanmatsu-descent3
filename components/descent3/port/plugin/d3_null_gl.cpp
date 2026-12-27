@@ -211,6 +211,9 @@ int rend_Init(renderer_type state, oeApplication *, renderer_preferred_state *pr
   Renderer_initted = 1;
   gpu_state.screen_width = gpu_preferred_state.width;
   gpu_state.screen_height = gpu_preferred_state.height;
+#ifdef D3_PLAY
+  d3_draw_size(gpu_state.screen_width, gpu_state.screen_height);
+#endif
   defaults();
   g3_ForceTransformRefresh();
   gpu_state.initted = 1;

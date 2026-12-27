@@ -1,0 +1,184 @@
+From 458b23cadf5dbc7405c9a69d35b5756307ec339d Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 23:27:13 +0100
+Subject: [PATCH] The play build: Descent II's keys and pad, the briefing runs,
+ space bars are no Ctrl or Alt for shortcuts
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/Controls.cpp     | 80 +++++++++++++++++++++++++++++++++++++++
+ Descent3/gamesequence.cpp |  2 +
+ ddio/key.cpp              | 11 ++++++
+ ddio/lnxmouse.cpp         |  4 ++
+ lib/bitmap.h              |  4 ++
+ 5 files changed, 101 insertions(+)
+
+diff --git a/Descent3/Controls.cpp b/Descent3/Controls.cpp
+index 57a55c8..a2783f8 100644
+--- a/Descent3/Controls.cpp
++++ b/Descent3/Controls.cpp
+@@ -472,6 +472,85 @@ void DoCommands();
+ static void ToggleHeadlightControlState();
+ 
+ //	LIST OF NEEDS
++#ifdef D3_PLAY
++// Descent II's keys and pad as its Tanmatsu port has them (tanmatsu-descent2, README.md, Controls): W, S, A, D, C and X
++// move the ship, the right stick turns it (up is nose up), the left stick slides it and is the throttle. The pad's
++// buttons are numbered in port/d3_host.h. The rest is Descent 3's own.
++ct_function Controller_needs[NUM_CONTROLLER_FUNCTIONS] = {
++    {ctfFORWARD_THRUSTAXIS, ctAnalog, ctAxis, ctAxis, CT_Z_AXIS, 0, 0, 0},
++    {ctfFORWARD_THRUSTKEY, ctTime, ctKey, ctKey, KEY_W, 0, 0, 0},
++    {ctfREVERSE_THRUSTKEY, ctTime, ctKey, ctKey, KEY_S, 0, 0, 0},
++    {ctfFORWARD_BUTTON, ctTime, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfREVERSE_BUTTON, ctTime, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfUP_THRUSTAXIS, ctAnalog, ctAxis, ctAxis, CT_V_AXIS, 0, 0, 0},
++    {ctfUP_BUTTON, ctDigital, ctPOV, ctButton, JOYPOV_UP, 0, 0, 0},
++    {ctfUP_THRUSTKEY, ctTime, ctKey, ctKey, KEY_C, KEY_PADMINUS, 0, 0},
++    {ctfDOWN_BUTTON, ctDigital, ctPOV, ctButton, JOYPOV_DOWN, 0, 0, 0},
++    {ctfDOWN_THRUSTKEY, ctTime, ctKey, ctKey, KEY_X, KEY_PADPLUS, 0, 0},
++    {ctfRIGHT_THRUSTAXIS, ctAnalog, ctAxis, ctAxis, CT_U_AXIS, 0, 0, 0},
++    {ctfRIGHT_BUTTON, ctDigital, ctPOV, ctButton, JOYPOV_RIGHT, 0, 0, 0},
++    {ctfRIGHT_THRUSTKEY, ctTime, ctKey, ctKey, KEY_D, KEY_PAD3, 0, 0},
++    {ctfLEFT_BUTTON, ctDigital, ctPOV, ctButton, JOYPOV_LEFT, 0, 0, 0},
++    {ctfLEFT_THRUSTKEY, ctTime, ctKey, ctKey, KEY_A, KEY_PAD1, 0, 0},
++    {ctfPITCH_DOWNAXIS, ctAnalog, ctAxis, ctMouseAxis, CT_Y_AXIS, CT_Y_AXIS, CTFNF_INVERT, 0},
++    {ctfPITCH_DOWNKEY, ctTime, ctKey, ctKey, KEY_UP, KEY_PAD8, 0, 0},
++    {ctfPITCH_DOWNBUTTON, ctDigital, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfPITCH_UPKEY, ctTime, ctKey, ctKey, KEY_DOWN, KEY_PAD2, 0, 0},
++    {ctfPITCH_UPBUTTON, ctDigital, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfBANK_RIGHTAXIS, ctAnalog, ctAxis, ctAxis, CT_R_AXIS, 0, 0, 0},
++    {ctfBANK_RIGHTKEY, ctTime, ctKey, ctKey, KEY_E, KEY_PAD9, 0, 0},
++    {ctfBANK_RIGHTBUTTON, ctDigital, ctButton, ctButton, 6, 0, 0, 0},
++    {ctfBANK_LEFTKEY, ctTime, ctKey, ctKey, KEY_Q, KEY_PAD7, 0, 0},
++    {ctfBANK_LEFTBUTTON, ctDigital, ctButton, ctButton, 5, 0, 0, 0},
++    {ctfHEADING_RIGHTAXIS, ctAnalog, ctAxis, ctMouseAxis, CT_X_AXIS, CT_X_AXIS, 0, 0},
++    {ctfHEADING_RIGHTKEY, ctTime, ctKey, ctKey, KEY_RIGHT, KEY_PAD6, 0, 0},
++    {ctfHEADING_RIGHTBUTTON, ctDigital, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfHEADING_LEFTKEY, ctTime, ctKey, ctKey, KEY_LEFT, KEY_PAD4, 0, 0},
++    {ctfHEADING_LEFTBUTTON, ctDigital, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfFIREPRIMARY_BUTTON, ctTime, ctButton, ctMouseButton, 1, 1, 0, 0},
++    {ctfFIREPRIMARY_KEY, ctTime, ctKey, ctKey, KEY_LCTRL, KEY_RCTRL, 0, 0},
++    {ctfFIREPRIMARY_KEY2, ctTime, ctKey, ctKey, 0, 0, 0, 0},
++    {ctfFIRESECONDARY_BUTTON, ctTime, ctButton, ctMouseButton, 2, 2, 0, 0},
++    {ctfFIRESECONDARY_KEY, ctTime, ctKey, ctKey, KEY_SPACEBAR, 0, 0, 0},
++    {ctfTOGGLE_SLIDEBUTTON, ctTime, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfTOGGLE_SLIDEKEY, ctTime, ctKey, ctKey, KEY_LALT, 0, 0, 0},
++    {ctfTOGGLE_BANKBUTTON, ctTime, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfTOGGLE_BANKKEY, ctTime, ctKey, ctKey, 0, 0, 0, 0},
++    {ctfFIREFLARE_BUTTON, ctTime, ctButton, ctMouseButton, 4, 3, 0, 0},
++    {ctfFIREFLARE_KEY, ctDownCount, ctKey, ctKey, KEY_F, 0, 0, 0},
++    {ctfAFTERBURN_BUTTON, ctTime, ctButton, ctButton, 3, 0, 0, 0},
++    {ctfAFTERBURN_KEY, ctTime, ctKey, ctKey, KEY_LSHIFT, 0, 0, 0},
++    {ctfAUTOMAP_KEY, ctDownCount, ctKey, ctKey, KEY_TAB, 0, 0, 0},
++    {ctfPREV_INVKEY, ctDownCount, ctKey, ctKey, KEY_LBRACKET, 0, 0, 0},
++    {ctfNEXT_INVKEY, ctDownCount, ctKey, ctKey, KEY_RBRACKET, 0, 0, 0},
++    {ctfINV_USEKEY, ctDownCount, ctKey, ctKey, KEY_BACKSLASH, 0, 0, 0},
++    {ctfPREV_CNTMSKEY, ctDownCount, ctKey, ctKey, KEY_SEMICOL, 0, 0, 0},
++    {ctfNEXT_CNTMSKEY, ctDownCount, ctKey, ctKey, KEY_RAPOSTRO, 0, 0, 0},
++    {ctfCNTMS_USEKEY, ctDownCount, ctKey, ctKey, KEY_B, KEY_ENTER, 0, 0},
++    {ctfHEADLIGHT_KEY, ctDownCount, ctKey, ctKey, KEY_H, 0, 0, 0},
++    {ctfHEADLIGHT_BUTTON, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfAUTOMAP_BUTTON, ctDownCount, ctButton, ctButton, 9, 0, 0, 0},
++    {ctfPREV_INVBTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfNEXT_INVBTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfINV_USEBTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfPREV_CNTMSBTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfNEXT_CNTMSBTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfCNTMS_USEBTN, ctDownCount, ctButton, ctMouseButton, 0, 0, 0, 0},
++    {ctfWPNSEL_PCYCLEKEY, ctDownCount, ctKey, ctKey, KEY_COMMA, 0, 0, 0},
++    {ctfWPNSEL_PCYCLEBTN, ctDownCount, ctButton, ctMouseButton, 11, 5, 0, 0},
++    {ctfWPNSEL_SCYCLEKEY, ctDownCount, ctKey, ctKey, KEY_PERIOD, 0, 0, 0},
++    {ctfWPNSEL_SCYCLEBTN, ctDownCount, ctButton, ctMouseButton, 12, 6, 0, 0},
++    {ctfREARVIEW_KEY, ctDownCount, ctKey, ctKey, KEY_R, 0, 0, 0},
++    {ctfREARVIEW_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT1_KEY, ctDownCount, ctKey, ctKey, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT1_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT2_KEY, ctDownCount, ctKey, ctKey, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT2_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT3_KEY, ctDownCount, ctKey, ctKey, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT3_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT4_KEY, ctDownCount, ctKey, ctKey, 0, 0, 0, 0},
++    {ctfAUDIOTAUNT4_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0}};
++#else
+ ct_function Controller_needs[NUM_CONTROLLER_FUNCTIONS] = {
+     {ctfFORWARD_THRUSTAXIS, ctAnalog, ctAxis, ctAxis, 0, 0, 0, 0},
+     {ctfFORWARD_THRUSTKEY, ctTime, ctKey, ctKey, KEY_A, 0, 0, 0},
+@@ -546,6 +625,7 @@ ct_function Controller_needs[NUM_CONTROLLER_FUNCTIONS] = {
+     {ctfAUDIOTAUNT3_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0},
+     {ctfAUDIOTAUNT4_KEY, ctDownCount, ctKey, ctKey, 0, 0, 0, 0},
+     {ctfAUDIOTAUNT4_BTN, ctDownCount, ctButton, ctButton, 0, 0, 0, 0}};
++#endif
+ 
+ // ramping macros
+ static inline float ramp_control_value(float val, float limit, float &ramp_state, float &old_ramp_delta) {
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index fc5c245..d366e4c 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1387,8 +1387,10 @@ bool DoLevelIntro() {
+     return true;
+   }
+ 
++#ifndef D3_PLAY
+   if (scout_on())
+     return true; // scout: no movie, no briefing
++#endif
+ 
+   //	if this level has a movie:
+   if (lvl->flags & LVLFLAG_STARTMOVIE) {
+diff --git a/ddio/key.cpp b/ddio/key.cpp
+index 88d0cef..55ded99 100644
+--- a/ddio/key.cpp
++++ b/ddio/key.cpp
+@@ -284,6 +284,17 @@ void ddio_AddKeyToQueue(int key) {
+     keycode |= KEY_ALTED;
+   if (DDIO_key_state[KEY_CMD])
+     keycode |= KEY_CMD; // DAJ
++#ifdef D3_PLAY
++  // The outer space bars are Ctrl and Alt for the game's bindings (fire, slide), not for its shortcuts: a digit chooses a
++  // weapon while the ship fires. Esc is the menu, whatever else is down (Shift is the afterburner).
++  extern bool D3_real_ctrl, D3_real_alt;
++  if (!D3_real_ctrl)
++    keycode &= ~KEY_CTRLED;
++  if (!D3_real_alt)
++    keycode &= ~KEY_ALTED;
++  if (key == KEY_ESC)
++    keycode = key;
++#endif
+ 
+ #ifdef _DEBUG
+   if (DDIO_key_state[KEY_DEBUG])
+diff --git a/ddio/lnxmouse.cpp b/ddio/lnxmouse.cpp
+index 649427f..9940d8b 100644
+--- a/ddio/lnxmouse.cpp
++++ b/ddio/lnxmouse.cpp
+@@ -137,6 +137,10 @@ void ddio_MouseSetGrab(bool grab) {
+ int ddio_MouseGetCaps(int *buttons, int *axes) {
+   *buttons = 6;
+   *axes = 2;
++#ifdef D3_PLAY
++  // The wheel too: without it the game takes its own bindings of the wheel, next weapon, for buttons that are not there
++  return MOUSE_LB | MOUSE_CB | MOUSE_RB | MOUSE_B5 | MOUSE_B6;
++#endif
+   return MOUSE_LB | MOUSE_CB | MOUSE_RB;
+ }
+ 
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index 5ad2e6e..e369fe7 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -24,7 +24,11 @@
+ #include "cfile.h"
+ #include "crossplat.h" //needed for stricmp's throughout bitmap lib
+ 
++#ifdef D3_PLAY
++#define MAX_BITMAPS 4200 // the briefings load theirs while the last level still has its own
++#else
+ #define MAX_BITMAPS 3400
++#endif
+ #define NUM_MIP_LEVELS 5
+ 
+ // It really doesn't matter what these are, as long as it is above 10
+-- 
+2.98.0
+

@@ -21,3 +21,5 @@ void d3_draw_prepare(); // takes the memory that drawing needs
 bool d3_draw_alone();  // the null renderer needs no transform of its own
 void d3_draw_polygon(const D3DrawVert *v, int nv, const D3DrawFace &face);
 void d3_draw_flip();
+void d3_draw_size(int w, int h); // the play build: the screen that the engine draws for from now on
+void d3_draw_fps_toggle(); // the play build: pictures a second in the corner

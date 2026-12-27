@@ -41,6 +41,39 @@ void  d3_host_picture(const uint16_t* rgb565, int w, int h, int number);  // kee
 void        d3_host_exit(int code) __attribute__((noreturn));
 
 int d3_engine_main(void);
+
+// ---- The play build (D3_PLAY, port/play): keys, mouse, gamepad and the speaker ----
+typedef struct {
+    uint16_t code;  // PC set 1 scancode, as the BSP has them; the outer space bars have codes of their own
+    bool     down;
+} d3_key_t;
+#define D3_KEY_SPACE_L 0xf01d
+#define D3_KEY_SPACE_R 0xf038
+typedef struct {
+    int      dx, dy, wheel;           // since the last call; wheel up is positive
+    uint32_t now, pressed, released;  // bit 0 left, 1 right, 2 middle; the last two since the last call
+} d3_mouse_t;
+enum {  // buttons of the pad by their place, as on an Xbox pad
+    D3_PAD_A, D3_PAD_B, D3_PAD_X, D3_PAD_Y, D3_PAD_L1, D3_PAD_R1, D3_PAD_L2, D3_PAD_R2, D3_PAD_SELECT, D3_PAD_START,
+    D3_PAD_L3, D3_PAD_R3, D3_PAD_UP, D3_PAD_DOWN, D3_PAD_LEFT, D3_PAD_RIGHT
+};
+typedef struct {
+    bool     there;
+    int16_t  lx, ly, rx, ry;  // positive is right and down
+    uint32_t now, pressed;    // 1 << D3_PAD_*
+} d3_pad_t;
+bool d3_host_key(d3_key_t* key);  // the next key that changed
+void d3_host_key_done(void);      // the keys of one picture are taken
+bool d3_host_mouse(d3_mouse_t* mouse);
+void d3_host_pad(d3_pad_t* pad);
+bool d3_host_leaving(void);       // the power button: the engine ends itself, or the app does it after a few seconds
+// Stereo at D3_SOUND_RATE, from one core at a time
+#define D3_SOUND_RATE 22050
+void d3_host_sound(const int16_t* samples, int frames);
+int  d3_host_sound_waiting(void);  // frames that the speaker has not had yet
+// The panel for the play build: memory for n pictures of w x h that lie one behind the other, or for one of big_w x big_h
+bool d3_host_panel_sizes(uint16_t** buffers, int n, int w, int h, int big_w, int big_h, bool show);
+void d3_host_show_sized(const uint16_t* rgb565, int w, int h);
 #ifdef __cplusplus
 }
 #endif

@@ -69,8 +69,10 @@ void SDL_QuitSubSystem(SDL_InitFlags) {}
 void SDL_Quit(void) {}
 const char *SDL_GetError(void) { return "no SDL here"; }
 void SDL_free(void *p) { free(p); }
+#ifndef D3_PLAY // else d3_sdl_input.cpp
 void SDL_PumpEvents(void) {}
 bool SDL_PollEvent(SDL_Event *) { return false; }
+#endif
 char *SDL_GetPrefPath(const char *, const char *) { return strdup((std::string(d3_host_dir()) + "/user/").c_str()); }
 const char *SDL_GetBasePath(void) { return d3_host_dir(); }
 bool SDL_SetWindowRelativeMouseMode(SDL_Window *, bool) { return true; }
@@ -84,6 +86,7 @@ SDL_DisplayMode **SDL_GetFullscreenDisplayModes(SDL_DisplayID, int *n) {
     *n = 0;
   return (SDL_DisplayMode **)calloc(1, sizeof(void *));
 }
+#ifndef D3_PLAY
 SDL_JoystickID *SDL_GetJoysticks(int *n) {
   *n = 0;
   return (SDL_JoystickID *)calloc(1, sizeof(SDL_JoystickID));
@@ -97,6 +100,7 @@ int SDL_GetNumJoystickHats(SDL_Joystick *) { return 0; }
 Sint16 SDL_GetJoystickAxis(SDL_Joystick *, int) { return 0; }
 bool SDL_GetJoystickButton(SDL_Joystick *, int) { return false; }
 Uint8 SDL_GetJoystickHat(SDL_Joystick *, int) { return 0; }
+#endif
 SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID, const SDL_AudioSpec *, SDL_AudioStreamCallback, void *) {
   return (SDL_AudioStream *)&nothing;
 }

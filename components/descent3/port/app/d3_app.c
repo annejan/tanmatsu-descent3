@@ -13,6 +13,9 @@
 
 #include "bsp/device.h"
 #include "bsp/input.h"
+#ifdef D3_PLAY
+#include "d3_play.h"
+#endif
 #include "d3_host.h"
 #include "d3_tanmatsu.h"
 #include "esp_heap_caps.h"
@@ -36,6 +39,12 @@ static const char TAG[] = "d3";
 #define STACK_PSRAM     (256 * 1024)
 #define DEFAULT_LIMIT_S 420
 #define QUIT_TIMEOUT_US 10000000
+
+#ifdef D3_PLAY
+#define D3_LOADING "Descent 3 is starting..."
+#else
+#define D3_LOADING "Loading the level: this takes a minute or more"
+#endif
 
 static TaskHandle_t       game_task;
 static bool               stack_internal, profiling;
@@ -146,6 +155,24 @@ void d3_host_show(const uint16_t* rgb565) {
         tpk_display_present_async(rgb565);
     }
 }
+#ifdef D3_PLAY
+bool d3_host_panel_sizes(uint16_t** buffers, int n, int w, int h, int big_w, int big_h, bool show) {
+    const size_t one = (size_t)w * h, big = (size_t)big_w * big_h, all = one * n > big ? one * n : big;
+    uint16_t*    p   = one * 2 % 128 == 0 ? tpk_display_alloc_buffer(all / 16, 16) : NULL;
+    for (int i = 0; i < n; i++) {
+        buffers[i] = p + one * i;
+    }
+    const esp_err_t e = p != NULL && show ? tpk_display_init(w, h) : ESP_FAIL;
+    ESP_LOGI(TAG, "Pictures of %d x %d and %d x %d on the panel: %s", w, h, big_w, big_h, esp_err_to_name(e));
+    panel_on = e == ESP_OK;
+    return p != NULL;
+}
+void d3_host_show_sized(const uint16_t* rgb565, int w, int h) {
+    if (panel_on) {
+        tpk_display_present_async_sized(rgb565, w, h, 0);
+    }
+}
+#endif
 bool d3_host_picture_busy(const uint16_t* rgb565) {
     return panel_on && tpk_display_picture_busy(rgb565);
 }
@@ -165,7 +192,7 @@ void d3_host_status(const char* line) {
     if (panel_on) {  // the panel has the game's pictures
         return;
     }
-    d3_screen_show(line, "Goes back to the launcher by itself");
+    d3_screen_show(line, D3_FOOTER);
     d3_screen_end();
 }
 void d3_host_exit(int code) {
@@ -218,7 +245,11 @@ static void heartbeat_task(void* arg) {
                  (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.psram_block, (unsigned)m.internal_free,
                  (unsigned)m.internal_lowest, (unsigned)m.internal_block, (unsigned)m.stack_left,
                  stack_internal ? "internal RAM" : "PSRAM");
-        // This build has no controls yet: the events are only counted, to see that they come in while both cores work
+#ifdef D3_PLAY
+        d3_input_log();
+        d3_sound_log();
+#else
+        // This build has no controls: the events are only counted, to see that they come in while both cores work
         QueueHandle_t     events = NULL;
         bsp_input_event_t event;
         unsigned          n = 0;
@@ -229,6 +260,7 @@ static void heartbeat_task(void* arg) {
         }
         ESP_LOGI(TAG, "%u key events in 10 s (the queue holds 32), keyboard task has priority %u", n,
                  key_task != NULL ? (unsigned)uxTaskPriorityGet(key_task) : 0u);
+#endif
         tpk_sdlog_sync();
     }
 }
@@ -264,7 +296,7 @@ static void game_main(void* arg) {
     if (!d3_plugin_load(D3_PLUGIN, error, sizeof(error))) {
         fatal(error);
     }
-    d3_screen_show("Loading the level: this takes a minute or more", "Goes back to the launcher by itself");
+    d3_screen_show(D3_LOADING, D3_FOOTER);
     d3_screen_end();
     d3_host_memory_t m;
     d3_host_memory(&m);
@@ -291,6 +323,10 @@ static unsigned internal_stack_kb(void) {
 void d3_tanmatsu_start(void) {
     heap_caps_register_failed_alloc_callback(alloc_failed);
     raise_key_tasks();
+#ifdef D3_PLAY
+    d3_sound_start();
+    d3_input_start();
+#endif
     // Above the drawing (4), which can fill core 1
     xTaskCreatePinnedToCore(heartbeat_task, "d3-heartbeat", 5120, NULL, 5, NULL, 1);
     tpk_crashlog_watch();
@@ -339,6 +375,10 @@ void d3_tanmatsu_quit(void) {
         tpk_display_present_wait_ms(500);
     }
     d3_host_profile(false);
+#ifdef D3_PLAY
+    d3_input_stop();
+    d3_sound_stop();  // a restart while I2S plays can leave the badge on a light blue screen
+#endif
     if (game_task != NULL && game_task != xTaskGetCurrentTaskHandle()) {
         vTaskSuspend(game_task);
     }

@@ -13,7 +13,7 @@
 # must keep every function that the engine calls: plugin_externs.rsp lists
 # them for the app's link.
 set(requires esp_timer esp_app_format esp_mm esp_psram esp_rom pthread fatfs badge-bsp
-    tpk_sdlog tpk_crashlog tpk_profiler tpk_display)
+    tpk_sdlog tpk_crashlog tpk_profiler tpk_display tpk_audio tpk_badge_hid)
 
 # ESP-IDF reads this file twice; the first pass must make nothing.
 if(CMAKE_BUILD_EARLY_EXPANSION)
@@ -24,14 +24,22 @@ endif()
 # link_plugin.py says the engine's size and stops when it does not fit.
 set(D3_PLUGIN_AREA_KB 7424 CACHE STRING "Size of the PSRAM area that holds the engine: code, data and .bss")
 
+option(D3_PLAY "Keys and sound" OFF)
 file(GLOB app_srcs CONFIGURE_DEPENDS port/app/*.c)
+if(D3_PLAY)
+    file(GLOB play_srcs CONFIGURE_DEPENDS port/play/*.c)
+    list(APPEND app_srcs ${play_srcs})
+endif()
 idf_component_register(
     SRCS ${app_srcs}
     INCLUDE_DIRS port
-    PRIV_INCLUDE_DIRS plugin
+    PRIV_INCLUDE_DIRS plugin port/play
     PRIV_REQUIRES ${requires}
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE D3_PLUGIN_AREA_KB=${D3_PLUGIN_AREA_KB})
+if(D3_PLAY)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_PLAY=1)
+endif()
 # exit() goes back to the launcher, malloc() gives zeroes (port/app/d3_app.c).
 # Only the plugin calls exit(): without --undefined the app would lose __wrap_exit, and the plugin would get the C library's.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=exit" "-Wl,--undefined=__wrap_exit" "-Wl,--wrap=malloc")

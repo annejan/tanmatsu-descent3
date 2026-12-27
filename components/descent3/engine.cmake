@@ -60,6 +60,25 @@ option(D3_CHECK "Check the shortcuts" OFF)
 if(D3_CHECK)
     list(APPEND D3_DEFINES D3_CHECK=1)
 endif()
+# D3_PLAY=ON: the game for a person, with keys, mouse, pad and speaker (port/play). Without it the engine flies by script
+# and measures (d3run.txt).
+option(D3_PLAY "Keys and sound" OFF)
+if(D3_PLAY)
+    list(APPEND D3_DEFINES D3_PLAY=1)
+    # The scripts of every level that the two missions and the training name (the measuring build has levels 1 and 8, with
+    # AIGame, generic and clutter). A small file for each, made here; d3_modules.cpp has the same list.
+    foreach(f TrainingMission level2 level3 level4 level5 Level6 level7 Level9 level10 level11 Level12 level13 level14
+            LEVEL15 LevelS1 levelS2 aigame2 AIGame3 aigame4 BossCamera)
+        string(TOLOWER ${f} m)
+        file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/scripts/script_${m}.cpp CONTENT
+"#define D3_MODULE m_${m}
+#define D3_SCRIPT \"scripts/${f}.cpp\"
+#define D3_DALLAS 1
+#include \"d3_script.inc\"
+")
+        list(APPEND D3_SOURCES ${CMAKE_BINARY_DIR}/scripts/script_${m}.cpp)
+    endforeach()
+endif()
 if(NOT D3_DOUBLE)
     list(APPEND D3_DEFINES D3_FLOAT=1)
     set_source_files_properties(${D3_FLOAT_SOURCES} PROPERTIES COMPILE_FLAGS

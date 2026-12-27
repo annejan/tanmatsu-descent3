@@ -9,7 +9,17 @@
 #define D3_SD_MOUNT "/sd"
 #define D3_FOLDER   "/descent3"
 #define D3_GAME_DIR D3_SD_MOUNT D3_FOLDER
+#ifdef D3_PLAY  // both builds can be on one card
+#define D3_PLUGIN D3_GAME_DIR "/d3play.plg"
+#else
 #define D3_PLUGIN   D3_GAME_DIR "/d3.plg"
+#endif
+
+#ifdef D3_PLAY
+#define D3_FOOTER "Power button: back to the launcher"
+#else
+#define D3_FOOTER "Goes back to the launcher by itself"
+#endif
 
 // First thing in app_main(): back to the launcher after this many seconds,
 // whatever happens. d3_autotest_load() replaces it by the number in

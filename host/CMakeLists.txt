@@ -7,6 +7,16 @@ project(d3host C CXX)
 set(D3_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
 include(${D3_ROOT}/components/descent3/engine.cmake)
 add_executable(d3host host_main.cpp ${D3_SOURCES})
+if(D3_PLAY) # the badge's own input and sound code, on play_shim.cpp
+    set(play ${D3_ROOT}/components/descent3/port/play)
+    target_sources(d3host PRIVATE play_shim.cpp ${play}/d3_input.c ${play}/d3_sound.c)
+    set(kit ${D3_ROOT}/port-kit/components)
+    set(managed ${D3_ROOT}/managed_components)
+    set(badge_inc ${CMAKE_CURRENT_LIST_DIR}/shim ${play} ${kit}/tpk_audio/include ${kit}/tpk_badge_hid/include
+        ${managed}/badgeteam__badge-bsp ${managed}/badgeteam__hid-host/include)
+    set_source_files_properties(play_shim.cpp ${play}/d3_input.c ${play}/d3_sound.c PROPERTIES
+        INCLUDE_DIRECTORIES "${badge_inc}" COMPILE_FLAGS "-Wall")
+endif()
 target_include_directories(d3host PRIVATE ${D3_INCLUDES})
 target_compile_definitions(d3host PRIVATE ${D3_DEFINES} _FILE_OFFSET_BITS=64)
 set(arch -m32 -msse2 -mfpmath=sse -march=x86-64 -mtune=generic)

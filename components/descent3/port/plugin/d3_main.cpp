@@ -337,7 +337,12 @@ void scout_game_frame(void (*frame)()) {
     d3_share_memory(false);
   static long limit = getenv("D3SCOUT_FRAMES") ? atol(getenv("D3SCOUT_FRAMES")) : -1;
   static int step = getenv("D3_STEP_MS") ? atoi(getenv("D3_STEP_MS")) : 16;
-  if (scout_tour_hook)
+#ifdef D3_PLAY
+  static const bool plan = getenv("D3SCOUT_PLAN"); // a flight by script, for a test
+#else
+  constexpr bool plan = true;
+#endif
+  if (scout_tour_hook && plan)
     scout_tour_hook(game_frames);
   if (frames_file && ftell(frames_file) - frames_mark > 24 * 1024) {
     fflush(frames_file); // outside the frame that is timed
@@ -355,11 +360,18 @@ void scout_game_frame(void (*frame)()) {
   const long long i0 = instructions();
 #endif
   const int64_t t0 = d3_host_us();
-  // Sound for as much time as the frame stands for
-  static int owed;
-  owed += step ? step : 16;
-  d3_mix_frame(owed / 16);
-  owed %= 16;
+#ifdef D3_PLAY
+  if (!step)
+    d3_mix_frame(d3_mix_blocks());
+  else
+#endif
+  {
+    // Sound for as much time as the frame stands for
+    static int owed;
+    owed += step ? step : 16;
+    d3_mix_frame(owed / 16);
+    owed %= 16;
+  }
   frame();
   const int64_t t1 = d3_host_us();
 #ifndef __riscv
@@ -419,11 +431,24 @@ static std::vector<std::string> args;
 static void read_settings() {
   const std::string dir = d3_host_dir();
   args = {"descent3"};
+#ifdef D3_PLAY
+  // d3play.txt is for tests: it can add to these and change them
+  const std::string tmp = dir + "/tmp";
+  for (const char *a : {"-additionaldir", dir.c_str(), "-tempdir", tmp.c_str(), "-nointro", "-nonetwork",
+                        "-nomousegrab", "-windowed", "-Width", "400", "-Height", "240"})
+    args.push_back(a);
+  for (const auto &[name, value] : {std::pair{"D3_STEP_MS", "0"}, {"D3_DRAW", "5"}, {"D3_SHOW", "1"}, {"D3_MIX", "1"}})
+    setenv(name, value, 1);
+  FILE *f = fopen((dir + "/d3play.txt").c_str(), "r");
+  if (!f)
+    return;
+#else
   FILE *f = fopen((dir + "/d3run.txt").c_str(), "r");
   if (!f) {
     say("No d3run.txt in %s", dir.c_str());
     d3_host_exit(1);
   }
+#endif
   char line[256];
   while (fgets(line, sizeof line, f)) {
     std::string s = line;

@@ -24,6 +24,16 @@ ifeq ($(RELEASE), 1)
 VARIANT := -release
 VARIANT_SDKCONFIG := ;sdkconfigs/release
 endif
+# PLAY=1: the game for a person, with keys and sound; without it the engine flies by script and measures. Its plugin goes
+# on the card as d3play.plg.
+PLAY ?= 0
+ifeq ($(PLAY), 1)
+VARIANT := -play
+VARIANT_SDKCONFIG := ;sdkconfigs/play
+APP_SLUG := com.annejan.descent3.play
+APP_TITLE := Descent 3
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_PLUGIN_AREA_KB=7488
+endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)
 SDKCONFIG_DEFAULTS ?= sdkconfigs/general;sdkconfigs/$(DEVICE)$(VARIANT_SDKCONFIG)
@@ -48,7 +58,7 @@ else
 $(error "This port runs on the Tanmatsu only: DEVICE=tanmatsu")
 endif
 
-IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET)
+IDF_PARAMS := -B $(BUILD) -DDEVICE=$(DEVICE) -DSDKCONFIG_DEFAULTS="$(SDKCONFIG_DEFAULTS)" -DSDKCONFIG=$(SDKCONFIG) -DIDF_TARGET=$(IDF_TARGET) $(PLAY_PARAMS)
 
 export IDF_PATH
 export IDF_TOOLS_PATH

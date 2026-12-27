@@ -1,0 +1,4 @@
+# Added to the others for PLAY=1: USB devices behind a hub, and the sound
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+CONFIG_TPK_BADGE_HID_NO_NAVIGATION=y
+CONFIG_TPK_AUDIO_TASK_STACK=4096

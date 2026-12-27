@@ -28,6 +28,18 @@ DECLARE_LEVEL(m_level8)
 DECLARE(m_aigame)
 DECLARE(m_generic)
 DECLARE(m_clutter)
+#ifdef D3_PLAY // the names that engine.cmake makes files for
+#define PLAY_LEVELS(X)                                                                                                 \
+  X(trainingmission) X(level2) X(level3) X(level4) X(level5) X(level6) X(level7) X(level9) X(level10) X(level11)       \
+  X(level12) X(level13) X(level14) X(level15) X(levels1) X(levels2)
+#define PLAY_OBJECTS(X) X(aigame2) X(aigame3) X(aigame4) X(bosscamera)
+#define X(n) DECLARE_LEVEL(m_##n)
+PLAY_LEVELS(X)
+#undef X
+#define X(n) DECLARE(m_##n)
+PLAY_OBJECTS(X)
+#undef X
+#endif
 
 struct Entry {
   const char *module, *name;
@@ -40,7 +52,16 @@ struct Entry {
 #define ENTRIES_LEVEL(n, m) ENTRIES(n, m), FN(n, m, GetTriggerScriptID), FN(n, m, GetCOScriptList)
 static const Entry entries[] = {ENTRIES_LEVEL("level1", m_level1), ENTRIES_LEVEL("level8", m_level8),
                                 ENTRIES("aigame", m_aigame), ENTRIES("generic", m_generic),
-                                ENTRIES("clutter", m_clutter)};
+                                ENTRIES("clutter", m_clutter),
+#ifdef D3_PLAY
+#define X(n) ENTRIES_LEVEL(#n, m_##n),
+                                PLAY_LEVELS(X)
+#undef X
+#define X(n) ENTRIES(#n, m_##n),
+                                PLAY_OBJECTS(X)
+#undef X
+#endif
+};
 
 const char *d3_static_module(const char *stem) {
   for (const Entry &e : entries)
@@ -65,3 +86,9 @@ MODPROCADDRESS mod_GetSymbol(module_t *handle, const char *sym, uint8_t) {
   return nullptr;
 }
 int mod_GetLastError() { return MODERR_NOERROR; }
+
+#ifdef D3_PLAY
+// The scripts' own vector library (scripts/osiris_vector.cpp) has this name for the engine's vm_NormalizeVectorFast()
+#include "vecmat.h"
+scalar vm_VectorNormalizeFast(vector *a) { return vm_NormalizeVectorFast(a); }
+#endif
