@@ -356,8 +356,32 @@ them: same size, 80 words differ (the app's hash, that function, and the address
 `work/play` has the app and `d3play.plg` of one build, checksums in `work/play.sha256`. The port kit's two USB tasks have priority 2, under the
 drawing; `usb_task()` in `d3_input.c` puts them at 6. The effect on a pad or mouse is not measured.
 
-Not tested on the badge: everything of the play build. Known: the first press of W or S does nothing in the opening shot of a level; films are
+Known: the first press of W or S does nothing in the opening shot of a level; films are
 not played; the number of missiles stands over the weapon's name at this size, in the measuring build too.
+
+### First flight by hand, 2026-12-28, 00:43 to 00:49
+
+The owner flew the training mission (105 s) and then level 1 (38 s, its opening shot included) with the build of `work/play`, and left by the menu.
+In their words: "that was fun", "mouse, keyboard and controller tested", and of level 1 "it was smooth" and "sounded and looked great".
+Not used: saving, loading, any other level. The log is `work/play1/d3-log.txt`.
+
+| Measured in that log | |
+|---|---|
+| Training mission, ten stretches of 10 s | 25.8 to 27.7 ms a picture (36 to 39 a second), longest 165 |
+| Level 1, three stretches of 10 s | 31.0, 37.2 and 37.6 ms (32, 27 and 27 a second), longest 406 |
+| Start of the app to the first screen | 134 s |
+| Of that: copying script modules out of the library | 59 s, and nobody uses them: the scripts are in the plugin |
+| Of that: reading the game's pages | 47 s |
+| Loading the training mission; level 1 | 14 s; 22 s |
+| Keys | 54 came in, the game took 54 |
+| Pictures on the panel | 6334, none replaced, no wait without a signal |
+| Gaps in the sound | 34 before the first flight, none in the training mission, 1 in level 1's last 30 s |
+| Lowest free PSRAM | 9.7 MB |
+
+The 90 to 105 s that the measuring runs "loaded" are the start and the level together. The warnings on `ret_pr0a.ogf` and `ret_pr0b.ogf`: the
+engine makes the names of all sight parts, and the game's data has no part 0 (it has 1 to 5). The PC build says the same; the sight is complete.
+The gamepad went at 164 s, the mouse came at 171 s; the mouse went at 246 s, the gamepad came at 253 s and went at 322 s. The log has only the
+first arrival of a mouse, so what came after 322 s is not in it; but a device was plugged in at the end, and no key was used in level 1.
 
 ## Decisions for a port, if one starts
 
@@ -429,3 +453,7 @@ not played; the number of missiles stands over the weapon's name at this size, i
 - The port kit's USB tasks ("usb_events", "hid_events") have priority 2 on core 1. A renderer that fills core 1 at priority 4 leaves them the gaps between two pictures only. Raise them with the key task, above the drawing. Source: d3_input.c usb_task(). Badge: no, found by reading. Belongs: symptoms (stuck or late keys).
 - To prove that a second variant leaves the first alone, build the first again and compare the files with `cmp -l`: with the build time and hashes aside, every other word must have a reason. It takes a minute to read and is stronger than a run. Source: NOTES.md "The play build". Badge: no. Belongs: diagnostics.md.
 - A wait loop with `pgrep -f name` in a shell command finds its own command line and never ends. Wait for the task's end or for a line in its output. Source: this session. Badge: no. Belongs: SKILL.md, working method.
+- The badge build's own object files can run on the PC in a small RISC-V simulator with the P4's caches: a bare main with file calls (200 lines) links with them, and a level loads in a minute. Level 8's state hashes equal the badge's, which no PC build managed, and its parts of a picture were within 5 to 11% of the badge's without fitting (instruction 1.3 cycles, first cache 10, PSRAM 187). It gives cost by function, with cache misses, without the badge. Source: tools/rv/engine.sh, tools/rv/enginecost.py. Badge: compared with slots 4 and 5. Belongs: diagnostics.md, symptoms/6-slow.md.
+- `-ftrivial-auto-var-init=zero` clears every local array at each call. A 4,000-byte array in the function that hands over one polygon was 2.7 MB of clearing a picture, about 4 ms with the other arrays. An x86 profile hides it (memset is one fast instruction there). Mark such arrays as uninitialised, and count the bytes that memset() gets by caller. Source: d3_null_gl.cpp hand_over(), RVSIM_WATCH in tools/rv/rvsim.c. Badge: no, simulator. Belongs: symptoms/6-slow.md.
+- Look at what a start does with files that the port no longer needs: script modules were still copied out of the library to the card, 59 of 134 s, although they are linked in. Source: work/play1/d3-log.txt. Badge: yes. Belongs: symptoms (slow start).
+- Log each arrival of a USB device, not only the first: a later "who was plugged in" cannot be answered otherwise. Source: d3_input.c d3_host_mouse(). Badge: yes. Belongs: diagnostics.md.

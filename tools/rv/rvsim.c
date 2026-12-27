@@ -6,6 +6,7 @@
 // 2 ways of 64-byte lines, L2 256 KB in 8 ways of 128-byte lines). It answers
 // "is this loop shorter on the badge?" on the PC, with the badge's compiler.
 // The tests for correct results are the program's own.
+// A whole engine with files: tools/rv/engine.
 //
 // Usage: rvsim program.elf [input file, mapped at 0x20000000]
 // The program ends with ecall; a7 = 1 writes a0 as a number first, a7 = 2 the
@@ -17,9 +18,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define RAM_BASE 0x10000000u
-#define RAM_SIZE 0x04000000u
+#define RAM_SIZE 0x06000000u
 #define IN_BASE 0x20000000u
 
 static uint8_t *ram, *in;
@@ -29,10 +35,12 @@ static union { uint32_t u; float f; } f[32];
 static uint64_t count, mem_reads, mem_writes, l1_miss, l2_miss, fdivs, branches_taken;
 static uint32_t* hist;  // one counter per half-word of RAM
 static uint32_t* hist_miss;
+static uint32_t* hist_code;  // lines of code that came from PSRAM
+static uint64_t code_miss, l1i_miss;
 static int counting;
 
 typedef struct { uint32_t tag[8]; uint32_t age[8]; } Set;
-static Set l1[512], l2[512];
+static Set l1[512], l2[512], l1i[64];
 static uint32_t tick;
 static int touch(Set* sets, unsigned nsets, unsigned ways, uint32_t line) {
     Set* s = &sets[line % nsets];
@@ -47,18 +55,42 @@ static int touch(Set* sets, unsigned nsets, unsigned ways, uint32_t line) {
 static uint32_t pc;
 static uint32_t inner_from, inner_to;  // internal memory: a miss of the first cache ends there
 static uint64_t inner_miss;
+static inline void part_count(int what);
 static void* at(uint32_t a, unsigned n, int write) {
     if (counting) {
         if (write) ++mem_writes; else ++mem_reads;
         if (!touch(l1, 512, 2, a >> 6)) {
             ++l1_miss;
             if (a - inner_from < inner_to - inner_from) ++inner_miss;
-            else if (!touch(l2, 256, 8, a >> 7)) { ++l2_miss; ++hist_miss[(pc - RAM_BASE) >> 1]; }
+            else if (!touch(l2, 256, 8, a >> 7)) { ++l2_miss; ++hist_miss[(pc - RAM_BASE) >> 1]; part_count(1); }
         }
     }
     if (a - RAM_BASE <= RAM_SIZE - n) return ram + (a - RAM_BASE);
     if (a - IN_BASE < in_size) return in + (a - IN_BASE);
     fprintf(stderr, "bad address %08x at pc %08x\n", a, pc); exit(2);
+}
+// The clock that a program reads (mcycle): what the counts cost on the badge. RVSIM_COST=instruction,L1 miss,L2 miss,division
+static double cost[4] = {1.3, 10, 187, 10};
+static int paused;  // work of the other core
+static uint64_t steps;  // before the counts start
+static uint64_t cycles(void) {
+    return steps + (uint64_t)(count * cost[0] + (l1_miss + l1i_miss) * cost[1] + (l2_miss + code_miss) * cost[2] + fdivs * cost[3]);
+}
+// RVSIM_WATCH=<address of a function in hex>: who calls it, how often, and the sum of the third argument (memset, memcpy)
+static uint32_t watch;
+static struct { uint32_t from; uint64_t calls, sum; } seen[4096];
+static void watched(uint32_t from, uint32_t n) {
+    unsigned k = 0;
+    while (seen[k].from && seen[k].from != from && k < 4095) ++k;
+    seen[k].from = from; ++seen[k].calls; seen[k].sum += n;
+}
+// RVSIM_PART=<address of a small number in hex>: the counts by its value too, for the first 4 MB (code)
+#define PART_CODE (4u << 20)
+static uint32_t part_at;
+static uint32_t (*by_part[3])[PART_CODE / 2];
+static inline void part_count(int what) {
+    if (!part_at || pc - RAM_BASE >= PART_CODE) return;
+    ++by_part[what][*(uint32_t*)(ram + (part_at - RAM_BASE)) & 15][(pc - RAM_BASE) >> 1];
 }
 static uint32_t ld(uint32_t a, int fn) {
     switch (fn) {
@@ -158,7 +190,7 @@ static void load_pie(const char* file) {
     static const char* const abi[32] = {"zero","ra","sp","gp","tp","t0","t1","t2","s0","s1","a0","a1","a2","a3","a4","a5",
         "a6","a7","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","t3","t4","t5","t6"};
     FILE* f = fopen(file, "r"); if (!f) return;
-    pie = calloc(1 << 20, sizeof(Pie));
+    pie = calloc(1 << 21, sizeof(Pie));
     char line[256];
     while (fgets(line, sizeof line, f)) {
         unsigned a, code; char name[32], ops[128] = "";
@@ -177,7 +209,7 @@ static void load_pie(const char* file) {
 }
 static int32_t fit(int32_t v, int lo, int hi) { return saturate ? (v < lo ? lo : v > hi ? hi : v) : v; }
 static void vector(void) {
-    const Pie* p = pie ? &pie[(pc - RAM_BASE) >> 1] : 0;
+    const Pie* p = pie && pc - RAM_BASE < 1u << 22 ? &pie[(pc - RAM_BASE) >> 1] : 0;
     if (!p || !p->name[0]) { fprintf(stderr, "bad vector instruction at %08x\n", pc); exit(2); }
     const char* n = p->name; const int* v = p->v;
     pies += counting;
@@ -215,16 +247,92 @@ static void vector(void) {
 }
 
 static void report(void) {
-    printf("instructions %llu loads %llu stores %llu L1 misses %llu L2 misses %llu fdiv %llu taken %llu\n",
+    printf("instructions %llu loads %llu stores %llu L1 misses %llu L2 misses %llu fdiv %llu taken %llu L1 code %llu L2 code %llu\n",
            (unsigned long long)count, (unsigned long long)mem_reads, (unsigned long long)mem_writes,
            (unsigned long long)l1_miss, (unsigned long long)l2_miss, (unsigned long long)fdivs,
-           (unsigned long long)branches_taken);
+           (unsigned long long)branches_taken, (unsigned long long)l1i_miss, (unsigned long long)code_miss);
+}
+
+static void by_function(const uint8_t* elf) {
+    static int done;
+    if (done++) return;
+    const Elf32_Ehdr* h = (const Elf32_Ehdr*)elf;
+    report();
+    for (int k = 0; k < h->e_shnum; ++k) {
+        const Elf32_Shdr* s = (const Elf32_Shdr*)(elf + h->e_shoff) + k;
+        if (s->sh_type != SHT_SYMTAB) continue;
+        const char* str = (const char*)elf + ((const Elf32_Shdr*)(elf + h->e_shoff))[s->sh_link].sh_offset;
+        for (uint32_t q = 0; q < s->sh_size / sizeof(Elf32_Sym); ++q) {
+            const Elf32_Sym* y = (const Elf32_Sym*)(elf + s->sh_offset) + q;
+            if (ELF32_ST_TYPE(y->st_info) != STT_FUNC || !y->st_size) continue;
+            uint64_t t = 0, m = 0, c = 0;
+            for (uint32_t a = y->st_value; a < y->st_value + y->st_size; a += 2)
+                t += hist[(a - RAM_BASE) >> 1], m += hist_miss[(a - RAM_BASE) >> 1], c += hist_code[(a - RAM_BASE) >> 1];
+            for (int k = 0; part_at && k < 16 && y->st_value - RAM_BASE < PART_CODE; ++k) {
+                uint64_t v[3] = {0};
+                for (int j = 0; j < 3; ++j)
+                    for (uint32_t a = y->st_value; a < y->st_value + y->st_size; a += 2) v[j] += by_part[j][k][(a - RAM_BASE) >> 1];
+                if (v[0]) printf("Q %d %llu %llu %llu %s\n", k, (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2], str + y->st_name);
+            }
+            if (t) printf("F %10llu %8llu %8llu %s\n", (unsigned long long)t, (unsigned long long)m, (unsigned long long)c, str + y->st_name);
+        }
+    }
+    for (unsigned k = 0; seen[k].from; ++k)
+        printf("W %08x %llu %llu\n", seen[k].from, (unsigned long long)seen[k].calls, (unsigned long long)seen[k].sum);
+    FILE* o = fopen("rvsim.hist", "w");
+    for (uint32_t a = 0; o && a < RAM_SIZE / 2; ++a)
+        if (hist[a]) fprintf(o, "%x %u %u %u\n", RAM_BASE + a * 2, hist[a], hist_miss[a], hist_code[a]);
+    if (o) fclose(o);
+}
+
+// The files of the whole engine (tools/rv/engine): picolibc's flags to the PC's
+static uint32_t engine(int n, uint32_t a, uint32_t b, uint32_t c) {
+    char* p = (char*)ram + (a - RAM_BASE);
+    static DIR* dirs[64];
+    switch (n) {
+        case 100: return open(p, (b & 3) | (b & 0x40 ? O_CREAT : 0) | (b & 0x200 ? O_TRUNC : 0) | (b & 0x400 ? O_APPEND : 0), 0644);
+        case 101: return close(a);
+        case 102: return read(a, ram + (b - RAM_BASE), c);
+        case 103: return write(a, ram + (b - RAM_BASE), c);
+        case 104: return lseek(a, (int32_t)b, c);
+        case 105: {
+            struct stat s;
+            if (stat(p, &s)) return -1;
+            const uint32_t v[2] = {s.st_mode, (uint32_t)s.st_size};
+            memcpy(ram + (b - RAM_BASE), v, 8);
+            return 0;
+        }
+        case 106: return remove(p);
+        case 107: return mkdir(p, 0755);
+        case 108:
+            for (int k = 0; k < 64; ++k)
+                if (!dirs[k]) return (dirs[k] = opendir(p)) ? k : -1;
+            return -1;
+        case 109: {
+            struct dirent* e = readdir(dirs[a]);
+            if (!e) return 0;
+            snprintf((char*)ram + (b - RAM_BASE), 256, "%s", e->d_name);
+            return 1;
+        }
+        case 110: closedir(dirs[a]); dirs[a] = 0; return 0;
+        case 111: return getcwd(p, 256) ? 0 : -1;
+        case 115: return rename(p, (char*)ram + (b - RAM_BASE));
+    }
+    return -1;
 }
 
 int main(int argc, char** argv) {
     ram = calloc(1, RAM_SIZE);
     hist = calloc(RAM_SIZE / 2, 4);
     hist_miss = calloc(RAM_SIZE / 2, 4);
+    hist_code = calloc(RAM_SIZE / 2, 4);
+    if (getenv("RVSIM_COST")) sscanf(getenv("RVSIM_COST"), "%lf,%lf,%lf,%lf", &cost[0], &cost[1], &cost[2], &cost[3]);
+    if (getenv("RVSIM_WATCH")) watch = strtoul(getenv("RVSIM_WATCH"), 0, 16);
+    if (getenv("RVSIM_PART")) {
+        part_at = strtoul(getenv("RVSIM_PART"), 0, 16);
+        for (int k = 0; k < 3; ++k) by_part[k] = calloc(16, sizeof *by_part[k]);
+    }
+    uint32_t tls = 0;
     FILE* e = fopen(argv[1], "rb");
     if (!e || !ram || !hist) return 1;
     fseek(e, 0, SEEK_END); long n = ftell(e); rewind(e);
@@ -232,6 +340,10 @@ int main(int argc, char** argv) {
     Elf32_Ehdr* h = (Elf32_Ehdr*)elf;
     for (int k = 0; k < h->e_phnum; ++k) {
         Elf32_Phdr* p = (Elf32_Phdr*)(elf + h->e_phoff) + k;
+        if (p->p_type == PT_TLS) {  // the one thread's storage, above the stack
+            tls = RAM_BASE + RAM_SIZE - 0x10000;
+            memcpy(ram + (tls - RAM_BASE), elf + p->p_offset, p->p_filesz);
+        }
         if (p->p_type == PT_LOAD && p->p_memsz)
             memcpy(ram + (p->p_vaddr - RAM_BASE), elf + p->p_offset, p->p_filesz);
     }
@@ -243,11 +355,23 @@ int main(int argc, char** argv) {
     pc = h->e_entry;
     if (getenv("RVSIM_PIE")) load_pie(getenv("RVSIM_PIE"));
     saturate = getenv("RVSIM_SATURATE") != 0;
-    x[2] = RAM_BASE + RAM_SIZE - 16; x[10] = IN_BASE; x[11] = in_size;
+    x[2] = tls ? tls - 16 : RAM_BASE + RAM_SIZE - 16; x[4] = tls; x[10] = IN_BASE; x[11] = in_size;
     for (;;) {
         uint32_t i; memcpy(&i, ram + (pc - RAM_BASE), 4);
         uint32_t next = pc + 4;
-        if (counting) { ++count; ++hist[(pc - RAM_BASE) >> 1]; }
+        if (counting) {
+            ++count; ++hist[(pc - RAM_BASE) >> 1];
+            part_count(0);
+            if (pc == watch) watched(x[1], x[12]);
+            static uint32_t code_line;
+            if (pc >> 6 != code_line) {
+                code_line = pc >> 6;
+                if (!touch(l1i, 64, 4, code_line)) {
+                    ++l1i_miss;
+                    if (!touch(l2, 256, 8, pc >> 7)) { ++code_miss; ++hist_code[(pc - RAM_BASE) >> 1]; part_count(2); }
+                }
+            }
+        } else if (!paused) ++steps;
         x[0] = 0;
         if ((i & 3) != 3) {  // compressed
             i &= 0xffff; next = pc + 2;
@@ -336,7 +460,7 @@ int main(int argc, char** argv) {
                 x[w] = o; break;
             }
             case 0x73:
-                if (fn) { x[w] = 0; break; }  // CSRs
+                if (fn) { x[w] = i >> 20 == 0xb00 ? (uint32_t)cycles() : 0; break; }  // CSRs: mcycle
                 switch (x[17]) {
                     case 1: printf("%d\n", (int32_t)x[10]); break;
                     case 2: printf("%s\n", (char*)at(x[10], 1, 0)); break;
@@ -349,6 +473,9 @@ int main(int argc, char** argv) {
                         count = l1_miss = inner_miss = l2_miss = fdivs = branches_taken = 0;
                         break;
                     case 7: inner_from = x[10], inner_to = x[11]; break;
+                    case 100: case 101: case 102: case 103: case 104: case 105: case 106: case 107: case 108: case 109: case 110: case 111:
+                    case 115: x[10] = engine(x[17], x[10], x[11], x[12]); break;
+                    case 116: { const int was = counting; counting = x[10]; paused = !counting && was; x[10] = was; break; }
                     case 5: {  // a0: 400x240 RGB565 pixels, to rvsim.ppm
                         FILE* g = fopen("rvsim.ppm", "wb");
                         fprintf(g, "P6\n400 240\n255\n");
@@ -358,26 +485,18 @@ int main(int argc, char** argv) {
                         }
                         fclose(g); break;
                     }
-                    default: {
-                        report();
-                        for (int k = 0; k < h->e_shnum; ++k) {
-                            Elf32_Shdr* s = (Elf32_Shdr*)(elf + h->e_shoff) + k;
-                            if (s->sh_type != SHT_SYMTAB) continue;
-                            const char* str = (char*)elf + ((Elf32_Shdr*)(elf + h->e_shoff))[s->sh_link].sh_offset;
-                            for (uint32_t q = 0; q < s->sh_size / sizeof(Elf32_Sym); ++q) {
-                                Elf32_Sym* y = (Elf32_Sym*)(elf + s->sh_offset) + q;
-                                if (ELF32_ST_TYPE(y->st_info) != STT_FUNC || !y->st_size) continue;
-                                uint64_t t = 0, m = 0;
-                                for (uint32_t a = y->st_value; a < y->st_value + y->st_size; a += 2)
-                                    t += hist[(a - RAM_BASE) >> 1], m += hist_miss[(a - RAM_BASE) >> 1];
-                                if (t) printf("F %10llu %8llu %s\n", (unsigned long long)t, (unsigned long long)m, str + y->st_name);
+                    case 114: counting = 0; by_function(elf); break;
+                    default:
+                        if (x[10] && RAM_SIZE > 0x04000000u) {  // ends with an error: the stack's code addresses
+                            fprintf(stderr, "exit %d, from %08x", (int32_t)x[10], x[1]);
+                            for (uint32_t a = x[2], n = 0; a < RAM_BASE + RAM_SIZE - 0x10000 && n < 40; a += 4) {
+                                const uint32_t v = *(uint32_t*)(ram + (a - RAM_BASE));
+                                if (v - RAM_BASE < 0x250000) fprintf(stderr, " %08x", v), ++n;
                             }
+                            fprintf(stderr, "\n");
                         }
-                        FILE* o = fopen("rvsim.hist", "w");
-                        for (uint32_t a = 0; o && a < RAM_SIZE / 2; ++a)
-                            if (hist[a]) fprintf(o, "%x %u %u\n", RAM_BASE + a * 2, hist[a], hist_miss[a]);
+                        by_function(elf); fflush(stdout);
                         return 0;
-                    }
                 }
                 break;
             default: bad(i);
