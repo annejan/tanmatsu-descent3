@@ -3,6 +3,7 @@
 //
 // The badge's engine as a 32-bit PC program: the same sources, with this in
 // place of the app. host/run.sh runs it on a card folder.
+#include <pthread.h>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -97,6 +98,32 @@ void d3_host_profile(bool on) {
 }
 void d3_host_io(char) {}
 void d3_host_status(const char *) {}
+void *d3_host_fast_memory(size_t n) { return calloc(1, n); }
+static pthread_t other_core;
+static struct {
+  void (*work)(void *);
+  void *arg;
+} other_work;
+static void *other_main(void *) {
+  other_work.work(other_work.arg);
+  return nullptr;
+}
+void d3_host_other_core_start(void (*work)(void *), void *arg) {
+  other_work = {work, arg};
+  pthread_create(&other_core, nullptr, other_main, nullptr);
+}
+void d3_host_other_core_wait(void) { pthread_join(other_core, nullptr); }
+void d3_host_picture(const uint16_t *p, int w, int h, int number) {
+  char name[300];
+  snprintf(name, sizeof name, "%s/pic%05d.ppm", dir, number);
+  FILE *f = fopen(name, "wb");
+  fprintf(f, "P6 %d %d 255\n", w, h);
+  for (int i = 0; i < w * h; i++) {
+    const uint8_t c[3] = {(uint8_t)(p[i] >> 11 << 3), (uint8_t)((p[i] >> 5 & 63) << 2), (uint8_t)((p[i] & 31) << 3)};
+    fwrite(c, 1, 3, f);
+  }
+  fclose(f);
+}
 void d3_host_exit(int code) {
   fflush(nullptr);
   _exit(code);

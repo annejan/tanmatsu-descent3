@@ -1,0 +1,97 @@
+diff --git a/Descent3/AImain.cpp b/Descent3/AImain.cpp
+index 58c3f41..be1a6c6 100644
+--- a/Descent3/AImain.cpp
++++ b/Descent3/AImain.cpp
+@@ -6022,7 +6022,9 @@ void AIDoMemFrame(object *obj) {
+   }
+ }
+ 
++extern int D3Try, D3Frame; bool D3Far(const object*);
+ void AIDoFrame(object *obj) {
++ if((D3Try&4)&&D3Far(obj)) return;
+ 
+   bool f_attach_done = false;
+   int multi_saved_weapon_flags;
+diff --git a/Descent3/aipath.cpp b/Descent3/aipath.cpp
+index 9f99745..6b4ba84 100644
+--- a/Descent3/aipath.cpp
++++ b/Descent3/aipath.cpp
+@@ -974,7 +974,11 @@ static bool AIGenerateBOAPath(vector *start_pos, int *start_room, vector *end_po
+   return f_path_exists;
+ }
+ 
+-bool AIPathAllocPath(object *obj, ai_frame *ai_info, void *goal_ptr, int *start_room, vector *start_pos, int *end_room,
++extern int D3Try, D3Frame; bool D3Far(const object*);
++static bool AIPathAllocPath2(object *obj, ai_frame *ai_info, void *goal_ptr, int *start_room, vector *start_pos, int *end_room, vector *end_pos, float rad, int flags, int handle, int ignore_obj);
++int TryN,TryF;
++bool AIPathAllocPath(object *obj, ai_frame *ai_info, void *goal_ptr, int *start_room, vector *start_pos, int *end_room, vector *end_pos, float rad, int flags, int handle, int ignore_obj){ static int next[MAX_OBJECTS]; int n=obj?OBJNUM(obj):0; if((D3Try&2)&&next[n]>D3Frame){AIPathFreePath(&ai_info->path);return false;} bool ok=AIPathAllocPath2(obj,ai_info,goal_ptr,start_room,start_pos,end_room,end_pos,rad,flags,handle,ignore_obj); TryN++; if(!ok){TryF++; next[n]=D3Frame+8;} if(TryN%2000==0)LOG_ERROR.printf("TRY paths %d failed %d frame %d",TryN,TryF,D3Frame); return ok;}
++static bool AIPathAllocPath2(object *obj, ai_frame *ai_info, void *goal_ptr, int *start_room, vector *start_pos, int *end_room,
+                      vector *end_pos, float rad, int flags, int handle, int ignore_obj) {
+   bool status;
+   bool f_path_exists = true;
+diff --git a/Descent3/object.cpp b/Descent3/object.cpp
+index 59780c3..baab075 100644
+--- a/Descent3/object.cpp
++++ b/Descent3/object.cpp
+@@ -2923,7 +2923,10 @@ float Last_position_history_update_time = 0.0f;
+ //--------------------------------------------------------------------
+ // Process all objects for the current frame
+ #define OBJ_POS_SAMPLE_TIME (1.0f / (((float)MAX_POSITION_HISTORY) * 20.0f)) // super sample at 20 fps
++int D3Try, D3Frame;
++bool D3Far(const object*o){ if(o->type!=OBJ_ROBOT&&o->type!=OBJ_BUILDING) return false; if(vm_VectorDistance(&o->pos,&Player_object->pos)<200) return false; return (OBJNUM(o)+D3Frame)&3;}
+ void ObjDoFrameAll() {
++ if(!D3Frame) D3Try=getenv("D3_TRY")?atoi(getenv("D3_TRY")):0; D3Frame++;
+   int i;
+   object *objp;
+   int objs_live = 0;
+diff --git a/physics/physics.cpp b/physics/physics.cpp
+index c58b93d..f828ace 100644
+--- a/physics/physics.cpp
++++ b/physics/physics.cpp
+@@ -728,7 +728,9 @@ void PhysicsDoSimLinear(const object &obj, const vector &pos, const vector &forc
+ 
+ //	-----------------------------------------------------------------------------------------------------------
+ // Simulate a physics object for this frame
++extern int D3Try, D3Frame; bool D3Far(const object*);
+ void do_physics_sim(object *obj) {
++ if((D3Try&16)&&D3Far(obj)) return;
+   // Since we might not call FVI, set this here
+   Fvi_num_recorded_faces = 0;
+ 
+@@ -2467,6 +2469,7 @@ end_of_sim:
+ 
+ //	-----------------------------------------------------------------------------------------------------------
+ // Simulate a physics object for this frame
++extern int D3Try, D3Frame; bool D3Far(const object*);
+ void do_vis_physics_sim(vis_effect *vis) {
+   if (Frametime <= 0.0f)
+     return;
+@@ -2556,6 +2559,7 @@ void do_vis_physics_sim(vis_effect *vis) {
+     return;
+   }
+ 
++  if(D3Try&1) return;
+   Physics_vis_counter++;
+ 
+   // Do FVI call to check for death & update room
+diff --git a/sndlib/hlsoundlib.cpp b/sndlib/hlsoundlib.cpp
+index 4700b50..bce0088 100644
+--- a/sndlib/hlsoundlib.cpp
++++ b/sndlib/hlsoundlib.cpp
+@@ -465,6 +465,7 @@
+ #include "descent.h"
+ 
+ #include "sdlsound.h"
++extern int D3Try, D3Frame;
+ 
+ hlsSystem Sound_system;
+ char Sound_quality = SQT_NORMAL;
+@@ -747,7 +748,7 @@ void hlsSystem::BeginSoundFrame(bool f_in_game) {
+           }
+         }
+         // determine new properties of sound if it's still playing, its volume, other properties.
+-        if (Emulate3dSound(i)) {
++        if (!((D3Try&8)&&((i+D3Frame)&7)) && Emulate3dSound(i)) {
+           //	sound is audible now.
+           if (m_sound_objects[i].m_sound_uid != -1) {
+             m_sound_objects[i].m_obj_type_flags &= (~SIF_TOO_FAR);

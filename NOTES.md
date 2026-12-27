@@ -61,9 +61,92 @@ played). Every figure is a time of the whole game frame on core 0, in ms.
   each, so level 8 ran without decoding music and speech. `tools/cardfolder.py` is corrected (a stream's header is at its end); not run on
   the badge since.
 - Load: 81 to 89 s for level 1 and 96 to 110 s for level 8, 55 to 61 s of it on the card. Unpacking 65 MB: 27 s.
-- Profile of level 8 in single precision (last minute of the tour): 13% waits in the card driver, 14% in the chip's ROM
-  (most likely soft double: exp() in PhysicsApplyConstantForce() is still double, the names there are of another ROM
-  revision), fvi_room() 6%. Before: sqrt 16%, ROM 20%.
+- Profile of level 8 in single precision (last minute of the tour): 13% waits in the card driver, 14% in the chip's ROM,
+  fvi_room() 6%. Before: sqrt 16%, ROM 20%. Correction: the first reading said that the ROM time was soft double. By
+  return address (`tools/romcallers.py`) about 8% of all time was memset(), called for local arrays because the build has
+  `-ftrivial-auto-var-init=zero`, and 6.5% was soft double.
+
+## After that slot: work on the PC, 2026-12-27 (not measured on the badge yet)
+
+Mean PC instructions of a frame, in millions, for the tour of `tools/slot.sh`, view point new / not new:
+
+| | Level 1 | Level 8 |
+|---|---|---|
+| Double precision, before the shortcuts | 8.33 / 6.61 | 17.58 / 14.36 |
+| Single precision, before the shortcuts | 6.98 / 5.34 | 14.76 / 11.63 |
+| Now | 5.14 / 4.23 | 11.34 / 9.20 |
+
+What changed, all with an equal state of all objects in every frame (`S` lines):
+- Edges far from the path are rejected before square roots and a matrix; terrain cells as a box; objects by their box
+  first; face boxes compared as integers; poses of submodels, pairs of letters and the first free sound kept.
+  `host/build.sh check` does the full work beside the edge, terrain and pose shortcuts: no difference in levels 1, 3, 8,
+  13 and 15. The collision, face box and pose code
+  of before against that of now: equal in all 15 levels (10,001 frames). The sound and text changes: levels 1 and 8.
+- The build without `D3_BADGE` (`tools/run32.sh`) still gives the hashes of the memory round, levels 1 and 8.
+- Local arrays that are written before they are read carry `D3_NOINIT`; the drag has a float form (largest error of the
+  velocity 2.2e-6 of its value); the files of terrain, rooms, objects, HUD and effects are in `D3_FLOAT_SOURCES`. No hot function calls the ROM's
+  double any more (objdump of the plugin).
+- Saving while glass flies crashed (level 8): `SGSObjects()` took a model number from shards, which have none. Upstream has
+  the same code. Fixed.
+
+Stores: at the first frame of a level the four stores get what the level leaves over 4 MB + 1.3 MB for play
+(`d3_share_memory()`, `D3_KEEP_FREE` in kB, -1 keeps the given sizes). Order by time saved per MB: models to 2.7 MB (all of
+a level), sounds to 2 MB, then lightmaps and textures. A sound that is too far away to hear is not read any more. Level 8:
+
+| | Tour before | Tour now | Flight now (500 frames of 60 ms) |
+|---|---|---|---|
+| Read from the card | 57.8 MB, 3,630 reads | 23.2 MB, 1,457 reads | 5.9 MB, 378 reads |
+| Textures, lightmaps, models | 371, 187, 247 | 367, 187, 30 | 84, 21, 20 |
+
+Cost of one load on the badge, by regression over 833 frames of the last slot: texture 3.9 ms, lightmap 9.2, model 5.7
+(without reading its numbers), and 4.9 ms a frame for the rest, mostly sounds (r2 0.62). Lowest free memory by the PC's count, over tour, save, load and
+a change of level: 4.8 MB in level 8, 4.3 MB in level 15.
+
+Moving objects in level 8, share of the frame's instructions (`tools/objparts.py`): flight 22% (collision 19), AI 17
+(path search 7, weapons 2, sight 2), effects 8 (collision 6), walkers 6 (collision 4), other 2.
+
+Changes of play that would save more (`tools/try-play-changes.patch`, a sketch for counting only: skipped robots lose
+that time instead of catching up). Mean of level 8, view point not new, 9.21 M:
+
+| Change | M | Saved |
+|---|---|---|
+| Robots more than 200 units away think in one frame of four | 6.62 | 28% |
+| The same robots move in one frame of four | 7.25 | 21% |
+| A path search that failed is tried again after 8 frames (92% of the searches fail, 18 a frame) | 8.33 | 10% |
+| Effects (sparks, debris) without collision | 8.57 | 7% |
+| Sounds too far to hear are looked at in one frame of eight | 8.79 | 5% |
+| All together | 4.78 | 48% |
+
+Single against double precision (`tools/floatcheck.sh`): the numbers part in the first frames, and then robots that fight
+take other ways. The same double build with every robot moved by 0.0001 units does that too, to about the same size where
+robots are awake (levels 3, 4, 6, 11, 15) and less in levels 1, 2, 12 and 13. Example, level 8 after 700 frames: 56 of 176 robots are more than 1 unit apart
+(nudged: 23), 10 have other shields (4). Doors and buildings are equal, powerups and clutter nearly. Phases, saves, loads and
+level changes end the same way in levels 1, 8 and 15; no new kind of warning. A demo recorded by the double build plays in both with every
+object at the same place (0.01 units) in levels 1 and 8. The game folder has no demo files. Levels 5, 7, 9, 10 and 14 were shorter
+than the frame of the comparison: only their phases are compared.
+
+Drawing test: `port/plugin/d3_draw.cpp`, `D3_DRAW=1` draws the real polygons of each frame four times (flat, textured, one
+light, coloured light) at 400x240 in bands in internal memory and times each; `D3_DRAW=4` draws on core 1, in turns
+beside the engine and alone. The pictures of the PC run are the game (`D3_DRAW_PICS=30`). On a flight: level 8 522
+polygons and 1.95 pictures of pixels a frame, level 1 612 and 2.77.
+
+### Plan of the next slot, about 27 minutes
+
+`S=/home/annejan/Projects/tanmatsu-descent3/work/slot`, folder `/sd/descent3`. Each run: upload the file as `d3run.txt`,
+start, wait for the launcher, fetch `frames.txt` and `d3-log.txt`.
+
+| Step | Minutes |
+|---|---|
+| Claim, install the app, upload `d3.plg`, `levels.tgz` (new: whole sound streams), `autotest.txt` | 6 |
+| `d3run-8.txt`: the tour of the last slot. Was 109.1 mean, 93.0 median | 3.5 |
+| `d3run-8-draw1.txt`: flight, the engine's time and four ways to draw | 4.5 |
+| `d3run-8-draw4.txt`: flight, drawing on core 1 | 3 |
+| `d3run-1-draw1.txt`: flight in level 1 | 4.5 |
+| `d3run-8-profile.txt`: fetch `d3-profile.bin` too. First to drop | 3.5 |
+| Fetching, deleting the app, release | 2 |
+
+Read with `tools/badgerate.py <frames> $S/pc/frames-8.txt`, `tools/badgedraw.py <frames>`, and
+`tools/badgeprofile.py` and `tools/romcallers.py` with `work/slot4/application.elf` and `d3.plg.elf`.
 
 ## Decisions for a port, if one starts
 
@@ -109,3 +192,10 @@ played). Every figure is a time of the whole game frame on core 0, in ms.
 - A test folder with cut files can cost time that the real one does not: a stream that fails to open was tried again each frame, 110 ms each time. Grep the log of the PC run on that folder for warnings, not only for errors, and compare hashes AND warnings. Source: tools/cardfolder.py. Badge: yes. Belongs: diagnostics.md.
 - The rate of Descent 3 (float game code, collision, data in PSRAM) was 9.6 to 11.5 ms for a million PC instructions as built from upstream and 7.0 (level 8) with both sides in single precision and -O3. Source: tools/badgerate.py. Badge: yes. Belongs: choosing.md.
 - `addr2line -f` names the inlined function, so a profile of template code falls apart into one-line helpers. Sum by symbol from `nm` for the plugin and the app together. Source: tools/badgeprofile.py. Badge: yes. Belongs: diagnostics.md.
+- `-ftrivial-auto-var-init=zero` is not free in a hot function: a list of 64 pointers on the stack is cleared on each call. 8% of Descent 3's level 8 was memset() in ROM for that. Mark arrays that are written first with `__attribute__((uninitialized))`. Source: lib/noinit.h, tools/romcallers.py. Badge: the cost yes, the gain not yet. Belongs: symptoms/6-slow.md.
+- Time in the ROM has no reliable name: the badge's ROM is a later revision than the ELF of the toolchain. Use the absolute symbols of application.elf, and find the caller by the return address in the profile's stack words. The first guess here (soft double) was wrong for more than half. Source: tools/romcallers.py. Badge: yes. Belongs: diagnostics.md.
+- Prove a shortcut in a game's code twice: a hash of all objects per frame over all levels, and a build that does the full work beside the shortcut and counts differences. Source: host/build.sh check. Badge: no. Belongs: symptoms/6-slow.md.
+- When rounding changes on purpose, compare against chaos, not against zero: run the old build once more with every robot moved by 0.0001 units and see how far that grows. Source: tools/floatcheck.sh. Badge: no. Belongs: diagnostics.md.
+- Give stores of paged data what the level leaves over at its first frame, and shrink them before a load of a level or a saved game, which is the peak. Rank the stores by time saved per MB: here models and sounds, not textures. Source: d3_share_memory(). Badge: no. Belongs: memory.
+- A sound that starts out of earshot was read from the card only to learn its length. Look at what a sound engine loads before it asks whether the sound is heard. Source: sndlib/hlsoundlib.cpp. Badge: no. Belongs: symptoms/6-slow.md.
+- A drawing test before a renderer: the null renderer keeps the polygons of a frame and draws the same list in several ways, each timed, so one run gives the engine and the price of flat, textured and lit pixels. It took 400 lines, and the PC's pictures show whether it is honest. Source: port/plugin/d3_draw.cpp. Badge: not yet. Belongs: choosing.md.

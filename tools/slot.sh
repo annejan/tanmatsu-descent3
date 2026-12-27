@@ -55,6 +55,14 @@ settings 1 8 16 5 > work/slot/d3run-1.txt
 settings 8 8 16 5 > work/slot/d3run-8.txt
 { settings 8 8 16 5; echo D3_PROFILE=0-wait-60; } > work/slot/d3run-8-profile.txt
 { settings 8 8 16 5; echo STACK_INTERNAL_KB=100; } > work/slot/d3run-8-stack.txt
+# The flight: a step of 60 ms, so that a frame moves as far as in play. The drawing starts after the opening film.
+for l in 1 8; do
+    from=125; [ $l = 1 ] || from=108
+    for draw in 1 4; do
+        { settings $l 8 60 5 | sed 's/^D3SCOUT_PLAN=.*/D3SCOUT_PLAN=wait:20,fly:500:60,exit/'
+          echo D3_DRAW=$draw; echo D3_DRAW_FROM=$from; } > work/slot/d3run-$l-draw$draw.txt
+    done
+done
 echo 720 > work/slot/autotest.txt
 [ ! -f build/tanmatsu/d3.plg ] || cp build/tanmatsu/d3.plg work/slot/
 ls -l work/slot

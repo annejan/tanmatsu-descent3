@@ -10,10 +10,12 @@
 //    is thrown away when it is behind the near plane or beside the picture.
 // Filling pixels is not in it: that cost comes on top.
 #include <cstring>
+#include <type_traits>
 
 #include "3d.h"
 #include "HardwareInternal.h"
 #include "bitmap.h"
+#include "d3_draw.h"
 #include "d3_parts.h"
 #include "grdefs.h"
 #include "lightmap.h"
@@ -50,9 +52,48 @@ static void refresh() {
   dirty = false;
 }
 
+static int bound[2] = {-1, -1}; // texture and lightmap
+static void lm_uv(D3DrawVert &, const PosColorUVVertex &) {}
+static void lm_uv(D3DrawVert &d, const PosColorUV2Vertex &s) { d.lu = s.uv1.s, d.lv = s.uv1.t; }
+static const tex_array &uv_of(const PosColorUVVertex &s) { return s.uv; }
+static const tex_array &uv_of(const PosColorUV2Vertex &s) { return s.uv0; }
+
+template <typename V> static void hand_over(const V *v, uint32_t nv) {
+  if (dirty && !passthru)
+    refresh();
+  D3DrawVert d[MAX_POINTS_IN_POLY];
+  for (uint32_t i = 0; i < nv; i++) {
+    const float x = v[i].pos.x(), y = v[i].pos.y(), z = v[i].pos.z();
+    if (passthru)
+      d[i].x = x, d[i].y = y, d[i].q = 1;
+    else
+      d[i].x = x * full[0][0] + y * full[1][0] + z * full[2][0] + full[3][0],
+      d[i].y = x * full[0][1] + y * full[1][1] + z * full[2][1] + full[3][1],
+      d[i].q = x * full[0][3] + y * full[1][3] + z * full[2][3] + full[3][3];
+    d[i].u = uv_of(v[i]).s, d[i].v = uv_of(v[i]).t;
+    d[i].r = v[i].color.r, d[i].g = v[i].color.g, d[i].b = v[i].color.b;
+    lm_uv(d[i], v[i]);
+  }
+  D3DrawFace f{};
+  if (gpu_state.cur_texture_type != TT_FLAT && bound[0] >= 0 && (f.tex = bm_data(bound[0], 0))) {
+    f.tw = bm_w(bound[0], 0), f.th = bm_h(bound[0], 0);
+    f.a4444 = GameBitmaps[bound[0]].format == BITMAP_FORMAT_4444;
+    f.key = !f.a4444 && gpu_state.cur_alpha_type != AT_ALWAYS;
+  }
+  if (std::is_same<V, PosColorUV2Vertex>::value && bound[1] >= 0 && (f.lm = lm_data(bound[1])))
+    f.lw = lm_w(bound[1]);
+  const int t = gpu_state.cur_alpha_type;
+  f.alpha = t == AT_ALWAYS || t == AT_TEXTURE ? 1 : v[0].color.a;
+  f.world = !passthru;
+  f.half_w = half_w, f.half_h = half_h;
+  d3_draw_polygon(d, nv, f);
+}
+
 template <typename V> static void polygon(const V *v, uint32_t nv) {
   d3_null.polys++;
   d3_null.verts += nv;
+  if (d3_draw_on())
+    hand_over(v, nv);
   if (passthru)
     return;
   if (dirty)
@@ -84,6 +125,7 @@ template <typename V> static void polygon(const V *v, uint32_t nv) {
 void gpu_BindTexture(int handle, int map_type, int slot) {
   static int last[2] = {-1, -1};
   const int key = handle * 2 + (map_type == MAP_TYPE_LIGHTMAP);
+  bound[slot & 1] = map_type == MAP_TYPE_LIGHTMAP && !(slot & 1) ? -1 : handle;
   const bool same = last[slot & 1] == key;
   last[slot & 1] = key;
   // Asked in every bind, as the PC runs do: it also says "used in this frame".
@@ -195,6 +237,8 @@ void rend_StartFrame(int x1, int y1, int x2, int y2, int) {
 }
 void rend_EndFrame() {}
 void rend_Flip() {
+  if (d3_draw_on())
+    d3_draw_flip();
   static unsigned p, v;
   gpu_last_frame_polys_drawn = d3_null.polys - p;
   gpu_last_frame_verts_processed = d3_null.verts - v;

@@ -27,6 +27,12 @@ void        d3_host_memory(d3_host_memory_t* m);
 void        d3_host_profile(bool on);   // starts, or stops and saves
 void        d3_host_io(char mark);      // 'O' open, 'S' seek, 'R' read, 0 end: for the profiler
 void        d3_host_status(const char* line);  // a line of text on the panel
+// For the drawing test (plugin/d3_draw.cpp)
+void* d3_host_fast_memory(size_t n);                               // internal memory, NULL when there is none
+void  d3_host_other_core_start(void (*work)(void*), void* arg);    // one piece of work at a time
+void  d3_host_other_core_wait(void);
+void  d3_host_picture(const uint16_t* rgb565, int w, int h, int number);  // only the PC keeps it
+
 void        d3_host_exit(int code) __attribute__((noreturn));
 
 int d3_engine_main(void);

@@ -1,0 +1,605 @@
+From b0173deb3c5e57639ab2666af598d210e6689d88 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 02:44:03 +0100
+Subject: [PATCH 39/42] Large local arrays are not cleared, and the drag has a
+ float form
+
+The badge builds with -ftrivial-auto-var-init=zero, so each call of the
+room and terrain collision tests cleared pointer lists of 256 bytes and
+more: 8% of the time of level 8 on the badge was memset. The lists that are
+always written before they are read carry D3_NOINIT now (lib/noinit.h).
+
+GetTerrainNormal() computes the one normal that is asked for, not both.
+
+With D3_FLOAT the drag uses a series for a small step and expf() otherwise.
+The largest error of the velocity against double is 2.2e-6 of its value.
+Without D3_FLOAT the formulas are the ones of before, and the state of the
+tours of levels 1 and 8 is equal frame by frame.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/AImain.cpp          |  2 +-
+ Descent3/TerrainSearch.cpp   |  4 +--
+ Descent3/render.cpp          | 23 ++++++-------
+ Descent3/terrain.cpp         | 47 +++++++++++----------------
+ Descent3/terrain.h           |  6 +---
+ fix/fix.cpp                  |  9 ++++--
+ lib/noinit.h                 | 11 +++++++
+ model/newstyle.cpp           | 14 ++++----
+ physics/findintersection.cpp | 19 +++++------
+ physics/newstyle_fi.cpp      |  3 +-
+ physics/physics.cpp          | 63 +++++++++++++++++++++++++++++++++---
+ 11 files changed, 132 insertions(+), 69 deletions(-)
+ create mode 100644 lib/noinit.h
+
+diff --git a/Descent3/AImain.cpp b/Descent3/AImain.cpp
+index 8063417..58c3f41 100644
+--- a/Descent3/AImain.cpp
++++ b/Descent3/AImain.cpp
+@@ -2045,7 +2045,7 @@ bool goal_do_avoid_walls(object *obj, vector *mdir) {
+       ComputeTerrainSegmentCenter(&fpnt, cur_node);
+ 
+       vector normal =
+-          GetTerrainNormals(cur_node).normal1 + GetTerrainNormals(cur_node).normal2;
++          GetTerrainNormal(cur_node, false) + GetTerrainNormal(cur_node, true);
+       vm_NormalizeVector(&normal);
+ 
+       if (vm_Dot3Product(obj->mtype.phys_info.velocity, normal) <= 0.0f) {
+diff --git a/Descent3/TerrainSearch.cpp b/Descent3/TerrainSearch.cpp
+index 077c7f1..b97a5fe 100644
+--- a/Descent3/TerrainSearch.cpp
++++ b/Descent3/TerrainSearch.cpp
+@@ -770,9 +770,9 @@ float GetTerrainGroundPoint(vector *pos, vector *normal) {
+   pnt.z() -= (z * TERRAIN_SIZE);
+ 
+   if (pnt.x() > pnt.z())
+-    norm = GetTerrainNormals(t).normal2;
++    norm = GetTerrainNormal(t, true);
+   else
+-    norm = GetTerrainNormals(t).normal1;
++    norm = GetTerrainNormal(t, false);
+ 
+   // Do plane equation on x,z and then interpolate y
+   y = ((pnt.x() * norm.x()) + (pnt.z() * norm.z())) / norm.y();
+diff --git a/Descent3/render.cpp b/Descent3/render.cpp
+index 7160425..095bccd 100644
+--- a/Descent3/render.cpp
++++ b/Descent3/render.cpp
+@@ -34,6 +34,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ 
++#include "noinit.h"
+ #include "scout.h"
+ #include "pagedtable.h"
+ #include "render.h"
+@@ -1216,8 +1217,8 @@ void RenderFloatingTrig(room *rp, face *fp) {
+ void RenderSpecularFaces(room *rp) {
+   ASSERT(Num_specular_faces_to_render > 0);
+   int i, vn;
+-  g3Point *pointlist[MAX_VERTS_PER_FACE];
+-  g3Point pointbuffer[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point *pointlist[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point pointbuffer[MAX_VERTS_PER_FACE];
+   rend_SetWrapType(WT_CLAMP);
+   rend_SetOverlayType(OT_NONE);
+   rend_SetTextureType(TT_PERSPECTIVE);
+@@ -1281,8 +1282,8 @@ void RenderSpecularFacesFlat(room *rp) {
+   }
+ 
+   int t, vn;
+-  g3Point *pointlist[MAX_VERTS_PER_FACE];
+-  g3Point pointbuffer[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point *pointlist[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point pointbuffer[MAX_VERTS_PER_FACE];
+   rend_SetOverlayType(OT_NONE);
+   rend_SetTextureType(TT_FLAT);
+   rend_SetLighting(LS_GOURAUD);
+@@ -1531,8 +1532,8 @@ void UpdateFogFace(room *rp, face *fp) {
+ void RenderFogFaces(room *rp) {
+   int vn;
+   float eye_distance;
+-  g3Point *pointlist[MAX_VERTS_PER_FACE];
+-  g3Point pointbuffer[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point *pointlist[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point pointbuffer[MAX_VERTS_PER_FACE];
+   rend_SetOverlayType(OT_NONE);
+   rend_SetTextureType(TT_FLAT);
+   rend_SetLighting(LS_NONE);
+@@ -1620,8 +1621,8 @@ void RenderScorchesForRoom(room *rp) {
+ void RenderLightmapFace(room *rp, int facenum) {
+   int vn, drawn = 0;
+   face *fp = &rp->faces[facenum];
+-  g3Point *pointlist[MAX_VERTS_PER_FACE];
+-  g3Point pointbuffer[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point *pointlist[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point pointbuffer[MAX_VERTS_PER_FACE];
+   uint8_t face_code = 255;
+   if (NoLightmaps)
+     return;
+@@ -1695,8 +1696,8 @@ void RenderLightmapFace(room *rp, int facenum) {
+ void RenderFace(room *rp, int facenum) {
+   int vn, drawn = 0;
+   face *fp = &rp->faces[facenum];
+-  g3Point *pointlist[MAX_VERTS_PER_FACE];
+-  g3Point pointbuffer[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point *pointlist[MAX_VERTS_PER_FACE];
++  D3_NOINIT g3Point pointbuffer[MAX_VERTS_PER_FACE];
+   int bm_handle;
+   float uchange = 0, vchange = 0;
+   texture_type tt;
+@@ -2112,7 +2113,7 @@ static int room_face_sort_func(const int16_t *a, const int16_t *b) {
+ // Parameters:	rp	- pointer to the room to be rendered
+ void RenderRoomSorted(room *rp) {
+   int vn, fn, i, rcount;
+-  int render_order[MAX_FACES_PER_ROOM];
++  D3_NOINIT int render_order[MAX_FACES_PER_ROOM];
+   ASSERT(rp->num_faces <= MAX_FACES_PER_ROOM);
+   // Rotate all the points
+   if (rp->wpb_index == -1) {
+diff --git a/Descent3/terrain.cpp b/Descent3/terrain.cpp
+index 8225240..aa4ae43 100644
+--- a/Descent3/terrain.cpp
++++ b/Descent3/terrain.cpp
+@@ -459,9 +459,9 @@ void DeformTerrain(vector *pos, int depth, float size) {
+     for (t = startx; t <= endx; t++, cur_vec.x() += TERRAIN_SIZE) {
+       terrain_segment *tseg = &Terrain_seg[i * TERRAIN_WIDTH + t];
+ 
+-      if (vm_Dot3Product(up_vec, GetTerrainNormals(i * TERRAIN_WIDTH + t).normal1) < .5)
++      if (vm_Dot3Product(up_vec, GetTerrainNormal(i * TERRAIN_WIDTH + t, false)) < .5)
+         continue; // not flat enough
+-      if (vm_Dot3Product(up_vec, GetTerrainNormals(i * TERRAIN_WIDTH + t).normal2) < .5)
++      if (vm_Dot3Product(up_vec, GetTerrainNormal(i * TERRAIN_WIDTH + t, true)) < .5)
+         continue; // not flat enough
+ 
+       float dist = 1.0 - (vm_VectorDistanceQuick(&local_pos, &cur_vec) / max_dist);
+@@ -501,33 +501,24 @@ void DeformTerrain(vector *pos, int depth, float size) {
+ // The normals follow from the heights, so there is no table of them (it was 1.5 MB)
+ void BuildTerrainNormals() {}
+ 
+-terrain_normals GetTerrainNormals(int cell) {
+-  terrain_normals r;
++// Normal of one of the two triangles of a cell
++vector GetTerrainNormal(int cell, bool lower_right) {
+   int i = cell / TERRAIN_WIDTH, t = cell % TERRAIN_WIDTH;
+-  if (cell < 0 || i >= TERRAIN_DEPTH - 1 || t >= TERRAIN_WIDTH - 1) {
+-    r.normal1 = r.normal2 = vector{0, 1.0, 0};
+-    return r;
++  if (cell < 0 || i >= TERRAIN_DEPTH - 1 || t >= TERRAIN_WIDTH - 1)
++    return vector{0, 1.0, 0};
++  const float size = TERRAIN_SIZE;
++  const float ay = Terrain_seg[cell].y, cy = Terrain_seg[cell + TERRAIN_WIDTH + 1].y;
++  vector n;
++  if (lower_right) {
++    const float dy = Terrain_seg[cell + 1].y;
++    vector a = {t * size, ay, i * size}, c = {(t + 1) * size, cy, (i + 1) * size}, d = {(t + 1) * size, dy, i * size};
++    vm_GetNormal(&n, &a, &c, &d);
++  } else {
++    const float by = Terrain_seg[cell + TERRAIN_WIDTH].y;
++    vector a = {t * size, ay, i * size}, b = {t * size, by, (i + 1) * size}, c = {(t + 1) * size, cy, (i + 1) * size};
++    vm_GetNormal(&n, &a, &b, &c);
+   }
+-  vector a, b, c, d;
+-  a.x() = t * TERRAIN_SIZE;
+-  a.y() = Terrain_seg[i * TERRAIN_WIDTH + t].y;
+-  a.z() = i * TERRAIN_SIZE;
+-
+-  b.x() = t * TERRAIN_SIZE;
+-  b.y() = Terrain_seg[(i + 1) * TERRAIN_WIDTH + t].y;
+-  b.z() = (i + 1) * TERRAIN_SIZE;
+-
+-  c.x() = (t + 1) * TERRAIN_SIZE;
+-  c.y() = Terrain_seg[(i + 1) * TERRAIN_WIDTH + t + 1].y;
+-  c.z() = (i + 1) * TERRAIN_SIZE;
+-
+-  d.x() = (t + 1) * TERRAIN_SIZE;
+-  d.y() = Terrain_seg[i * TERRAIN_WIDTH + t + 1].y;
+-  d.z() = (i)*TERRAIN_SIZE;
+-
+-  vm_GetNormal(&r.normal1, &a, &b, &c); // upper left triangle
+-  vm_GetNormal(&r.normal2, &a, &c, &d); // lower right triangle
+-  return r;
++  return n;
+ }
+ 
+ void GenerateTerrainLight() {
+@@ -541,7 +532,7 @@ void GenerateTerrainLight() {
+   vm_NormalizeVector(&camera_light);
+ 
+   for (i = 0; i < TERRAIN_WIDTH * TERRAIN_DEPTH; i++) {
+-    vector normal = GetTerrainNormals(i).normal1;
++    vector normal = GetTerrainNormal(i, false);
+     float dp = (-vm_DotProduct(&camera_light, &normal) + 1.0) / 2;
+     Terrain_seg[i].l = Float_to_ubyte(dp);
+     Terrain_seg[i].r = Terrain_seg[i].l;
+diff --git a/Descent3/terrain.h b/Descent3/terrain.h
+index 13dd4ff..fa16550 100644
+--- a/Descent3/terrain.h
++++ b/Descent3/terrain.h
+@@ -189,14 +189,10 @@ struct terrain_render_info {
+   uint8_t pad;
+ };
+ 
+-struct terrain_normals {
+-  vector normal1; // Upper left triangle
+-  vector normal2; // Lower right triangle
+-};
+ 
+ extern uint8_t Terrain_dynamic_table[];
+ // The surface normals of both triangles of a cell, computed from the heights
+-terrain_normals GetTerrainNormals(int cell);
++vector GetTerrainNormal(int cell, bool lower_right); // else the upper left triangle
+ 
+ // Occlusion data for knowing what to draw
+ extern uint8_t Terrain_occlusion_map[256][32];
+diff --git a/fix/fix.cpp b/fix/fix.cpp
+index be1991d..65d7a6e 100644
+--- a/fix/fix.cpp
++++ b/fix/fix.cpp
+@@ -99,6 +99,11 @@ void InitMathTables() {
+   acos_table[256] = acos_table[255];
+ }
+ 
++#ifdef D3_FLOAT
++#define D3_FRACTION scalar
++#else
++#define D3_FRACTION double
++#endif
+ // Returns the sine of the given angle.  Linearly interpolates between two entries in a 256-entry table
+ scalar FixSin(angle a) {
+   int i, f;
+@@ -109,7 +114,7 @@ scalar FixSin(angle a) {
+ 
+   s0 = sincos_table[i];
+   s1 = sincos_table[i + 1];
+-  return (scalar)(s0 + ((s1 - s0) * (scalar)f / 256.0f));
++  return (scalar)(s0 + ((s1 - s0) * (D3_FRACTION)f / (D3_FRACTION)256.0));
+ }
+ 
+ // Returns the cosine of the given angle.  Linearly interpolates between two entries in a 256-entry table
+@@ -122,7 +127,7 @@ scalar FixCos(angle a) {
+ 
+   c0 = sincos_table[i + 64];
+   c1 = sincos_table[i + 64 + 1];
+-  return (scalar)(c0 + ((c1 - c0) * (scalar)f / 256.0f));
++  return (scalar)(c0 + ((c1 - c0) * (D3_FRACTION)f / (D3_FRACTION)256.0));
+ }
+ 
+ // Get rid of the "no return value" warnings in the next three functions
+diff --git a/lib/noinit.h b/lib/noinit.h
+new file mode 100644
+index 0000000..ad844b0
+--- /dev/null
++++ b/lib/noinit.h
+@@ -0,0 +1,11 @@
++// Local arrays that a function fills before it reads them. The game is built with -ftrivial-auto-var-init=zero, and
++// clearing 64 pointers for each face that a ray meets was a twelfth of a frame.
++#pragma once
++#if defined(__has_attribute)
++#if __has_attribute(uninitialized)
++#define D3_NOINIT __attribute__((uninitialized))
++#endif
++#endif
++#ifndef D3_NOINIT
++#define D3_NOINIT
++#endif
+diff --git a/model/newstyle.cpp b/model/newstyle.cpp
+index a57a559..2aa8dd3 100644
+--- a/model/newstyle.cpp
++++ b/model/newstyle.cpp
+@@ -79,6 +79,7 @@
+ 
+ #include <cstdlib>
+ 
++#include "noinit.h"
+ #include "3d.h"
+ #include "findintersection.h"
+ #include "fireball.h"
+@@ -172,7 +173,7 @@ int Lightmap_debug_model = -1;
+ 
+ inline void RenderSubmodelFace(poly_model *pm, bsp_info *sm, int facenum) {
+ 
+-  g3Point *pointlist[100];
++  D3_NOINIT g3Point *pointlist[100];
+   int bm_handle;
+   int smooth = 0;
+   polyface *fp = &sm->faces[facenum];
+@@ -474,7 +475,7 @@ inline void RenderSubmodelFace(poly_model *pm, bsp_info *sm, int facenum) {
+ }
+ 
+ inline void RenderSubmodelLightmapFace(poly_model *pm, bsp_info *sm, int facenum) {
+-  g3Point *pointlist[100];
++  D3_NOINIT g3Point *pointlist[100];
+ 
+   polyface *fp = &sm->faces[facenum];
+   int modelnum = sm - pm->submodel;
+@@ -508,7 +509,7 @@ inline void RenderSubmodelLightmapFace(poly_model *pm, bsp_info *sm, int facenum
+ }
+ 
+ inline void RenderSubmodelFaceFogged(poly_model *pm, bsp_info *sm, int facenum) {
+-  g3Point *pointlist[100];
++  D3_NOINIT g3Point *pointlist[100];
+   polyface *fp = &sm->faces[facenum];
+   int t;
+ 
+@@ -558,7 +559,7 @@ inline void RenderSubmodelFaceFogged(poly_model *pm, bsp_info *sm, int facenum)
+ }
+ 
+ inline void RenderSubmodelFaceSpecular(poly_model *pm, bsp_info *sm, int facenum) {
+-  g3Point *pointlist[100];
++  D3_NOINIT g3Point *pointlist[100];
+   polyface *fp = &sm->faces[facenum];
+   int t;
+   bool smooth = 0;
+@@ -698,7 +699,7 @@ void RenderSubmodelFacesSorted(poly_model *pm, bsp_info *sm) {
+   int i, t;
+ 
+   int rcount;
+-  int model_render_order[MAX_POLYGON_VECS];
++  D3_NOINIT int model_render_order[MAX_POLYGON_VECS];
+ 
+   ASSERT(sm->nverts < MAX_POLYGON_VECS);
+ 
+@@ -736,7 +737,8 @@ void RenderSubmodelFacesSorted(poly_model *pm, bsp_info *sm) {
+ void RenderSubmodelFacesUnsorted(poly_model *pm, bsp_info *sm) {
+   int i;
+   int modelnum = sm - pm->submodel;
+-  int16_t alpha_faces[MAX_FACES_PER_ROOM], num_alpha_faces = 0;
++  D3_NOINIT int16_t alpha_faces[MAX_FACES_PER_ROOM];
++  int16_t num_alpha_faces = 0;
+   int rcount = 0;
+   vector view_pos;
+ 
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index 07c82ff..9862cca 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -857,6 +857,7 @@
+ #include <cmath>
+ #include <cstring>
+ 
++#include "noinit.h"
+ #include "3d.h"
+ #include "collide.h"
+ #include "doorway.h"
+@@ -1920,7 +1921,7 @@ int fvi_QuickDistFaceList(int init_room_index, vector *pos, float rad, fvi_face_
+   int num_faces = 0;
+   room *cur_room;
+   vector min_xyz, max_xyz;
+-  int next_rooms[MAX_QUICK_ROOMS];
++  D3_NOINIT int next_rooms[MAX_QUICK_ROOMS];
+   int highest_next_room_index;
+   int cur_next_room_index;
+   int i;
+@@ -2207,7 +2208,7 @@ int fvi_QuickDistObjectList(vector *pos, int init_room_index, float rad, int16_t
+     }
+   } else {
+     room *cur_room;
+-    int next_rooms[MAX_QUICK_ROOMS];
++    D3_NOINIT int next_rooms[MAX_QUICK_ROOMS];
+     int highest_next_room_index;
+     int cur_next_room_index;
+     int i;
+@@ -2383,7 +2384,7 @@ internal_try_again:
+         cur_face_index_ptr++;
+ 
+         vector face_normal;
+-        vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
++        D3_NOINIT vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
+         int face_hit_type;
+         vector wall_norm;
+         int16_t count;
+@@ -2534,7 +2535,7 @@ void make_trigger_face_list(int last_sim_faces) {
+ 
+   for (x = last_sim_faces; x < Fvi_num_recorded_faces; x++) {
+     vector face_normal;
+-    vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
++    D3_NOINIT vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
+     int face_hit_type;
+     vector wall_norm;
+     vector colp;
+@@ -3901,7 +3902,7 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+           vertex_ptr_list[1] = &vlist[1];
+           vertex_ptr_list[2] = &vlist[2];
+ 
+-          face_normal = GetTerrainNormals(cur_node).normal2;
++          face_normal = GetTerrainNormal(cur_node, true);
+ 
+         } else {
+           int cellnum_upper = cur_node + TERRAIN_WIDTH;
+@@ -3929,7 +3930,7 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+           vertex_ptr_list[1] = &vlist[1];
+           vertex_ptr_list[2] = &vlist[2];
+ 
+-          face_normal = GetTerrainNormals(cur_node).normal1;
++          face_normal = GetTerrainNormal(cur_node, false);
+         }
+ 
+         // Did we hit this face?
+@@ -4457,7 +4458,7 @@ int fvi_room(int room_index, int from_portal, int room_obj) {
+   float cur_dist;   // distance to hit point
+   const room *cur_room = &Rooms[room_index];
+   int16_t i;
+-  int next_portals[MAX_NEXT_PORTALS];
++  D3_NOINIT int next_portals[MAX_NEXT_PORTALS];
+   int num_next_portals = 0;
+   int next_portal_index;
+   int portal_num;
+@@ -4504,7 +4505,7 @@ int fvi_room(int room_index, int from_portal, int room_obj) {
+ 
+   if (fvi_query_ptr->flags & FQ_IGNORE_WALLS) {
+     vector face_normal;
+-    vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
++    D3_NOINIT vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
+     int16_t count;
+     bool f_backface;
+     int face_info;
+@@ -4585,7 +4586,7 @@ int fvi_room(int room_index, int from_portal, int room_obj) {
+ 
+         for (int sort_list_cur = 0; sort_list_cur < (*num_faces_ptr); sort_list_cur++) {
+           vector face_normal;
+-          vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
++          D3_NOINIT vector *vertex_ptr_list[MAX_VERTS_PER_FACE];
+           int face_hit_type;
+           vector wall_norm;
+           vector colp;
+diff --git a/physics/newstyle_fi.cpp b/physics/newstyle_fi.cpp
+index 8de2244..94a350d 100644
+--- a/physics/newstyle_fi.cpp
++++ b/physics/newstyle_fi.cpp
+@@ -16,6 +16,7 @@
+  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include "noinit.h"
+ #include "findintersection.h"
+ #include "game.h"
+ #include "log.h"
+@@ -151,7 +152,7 @@ static void CollideSubmodelFacesUnsorted(poly_model *pm, bsp_info *sm) {
+   vector colp;
+   vector newp;
+   float col_dist; // distance to hit point
+-  vector *vertex_list[32];
++  D3_NOINIT vector *vertex_list[32];
+   vector wall_norm;
+   int face_hit_type;
+ 
+diff --git a/physics/physics.cpp b/physics/physics.cpp
+index 72da90f..c58b93d 100644
+--- a/physics/physics.cpp
++++ b/physics/physics.cpp
+@@ -227,17 +227,50 @@ bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, in
+   return f_good_gp;
+ }
+ 
++#ifdef D3_FLOAT
++// One step under a constant force with a linear drag, without double: with k = rate * t the usual closed form subtracts
++// numbers that are almost equal, so these are the two integrals of exp(-k) themselves.
++struct DragStep {
++  float rate;     // drag / mass
++  float velocity; // (1 - exp(-k)) / rate:            position from the velocity, velocity from the acceleration
++  float position; // (k - 1 + exp(-k)) / (rate * rate): position from the acceleration
++  DragStep(float rate_, float t) : rate(rate_) {
++    const float k = rate * t;
++    float a, b; // velocity / t, position / (t * t)
++    if (k < 0.5f) {
++      b = 1 / 2.f - k * (1 / 6.f - k * (1 / 24.f - k * (1 / 120.f - k * (1 / 720.f - k * (1 / 5040.f)))));
++      a = 1 - k * b;
++    } else {
++      a = (1 - expf(-k)) / k;
++      b = (1 - a) / k;
++    }
++    velocity = a * t;
++    position = b * t * t;
++  }
++};
++#endif
++
+ // Applies rotational thrust over at delta time
+ void PhysicsApplyConstRotForce(object &objp, const vector &rotforce, vector &rotvel, float deltaTime) {
++#ifdef D3_FLOAT
++  const float drag = objp.mtype.phys_info.rotdrag;
++  const float mass = objp.mtype.phys_info.mass;
++#else
+   const double drag = objp.mtype.phys_info.rotdrag;
+   const double mass = objp.mtype.phys_info.mass;
++#endif
++  constexpr auto epsilon = static_cast<decltype(+drag)>(std::numeric_limits<double>::epsilon());
+ 
+-  if (mass < std::numeric_limits<double>::epsilon() || drag < std::numeric_limits<double>::epsilon()) {
++  if (mass < epsilon || drag < epsilon) {
+     // Invalid mass/drag
+     rotvel += rotforce * deltaTime;
+     return;
+   }
+ 
++#ifdef D3_FLOAT
++  const DragStep step(static_cast<float>(drag) / static_cast<float>(mass), deltaTime);
++  rotvel += (rotforce / objp.mtype.phys_info.mass - rotvel * step.rate) * step.velocity;
++#else
+   // Standard angular motion with a linear air drag (drag is proportional to angular velocity)
+   const double oneOverDrag = 1.0 / drag;
+   const double rotForceOverDrag[3] = {double(rotforce.x()) * oneOverDrag, double(rotforce.y()) * oneOverDrag,
+@@ -254,6 +287,7 @@ void PhysicsApplyConstRotForce(object &objp, const vector &rotforce, vector &rot
+   rotvel.x() = static_cast<float>(newRotVel[0]);
+   rotvel.y() = static_cast<float>(newRotVel[1]);
+   rotvel.z() = static_cast<float>(newRotVel[2]);
++#endif
+ }
+ 
+ // Applies a linear force over time.  --Like gravity or thrust
+@@ -261,10 +295,16 @@ void PhysicsApplyConstantForce(const object &objp, vector &newPos, vector &newVe
+                                const vector &force, float deltaTime) {
+   const vector &pos = objp.pos;
+   const vector &vel = objp.mtype.phys_info.velocity;
++#ifdef D3_FLOAT
++  const float drag = objp.mtype.phys_info.drag;
++  const float mass = objp.mtype.phys_info.mass;
++#else
+   const double drag = static_cast<double>(objp.mtype.phys_info.drag);
+   const double mass = static_cast<double>(objp.mtype.phys_info.mass);
++#endif
++  constexpr auto epsilon = static_cast<decltype(+drag)>(std::numeric_limits<double>::epsilon());
+ 
+-  if (mass < std::numeric_limits<double>::epsilon() || drag < std::numeric_limits<double>::epsilon()) {
++  if (mass < epsilon || drag < epsilon) {
+     // No Mass/Drag
+     movementVec = (vel * deltaTime) + (force * (0.5f * deltaTime * deltaTime));
+     newPos = pos + movementVec;
+@@ -272,6 +312,13 @@ void PhysicsApplyConstantForce(const object &objp, vector &newPos, vector &newVe
+     return;
+   }
+ 
++#ifdef D3_FLOAT
++  const DragStep step(objp.mtype.phys_info.drag / objp.mtype.phys_info.mass, deltaTime);
++  const vector acc = force / objp.mtype.phys_info.mass;
++  newPos = pos + vel * step.velocity + acc * step.position;
++  newVel = vel + (acc - vel * step.rate) * step.velocity;
++  movementVec = newPos - pos;
++#else
+   // Standard motion with a linear air drag (drag is proportional to velocity)
+   const double dt = static_cast<double>(deltaTime);
+   const double oneOverDrag = 1.0 / drag;
+@@ -290,6 +337,7 @@ void PhysicsApplyConstantForce(const object &objp, vector &newPos, vector &newVe
+   newVel.x() = static_cast<float>((objVel[0] - forceOverDrag[0]) * expDoMDt + forceOverDrag[0]);
+   newVel.y() = static_cast<float>((objVel[1] - forceOverDrag[1]) * expDoMDt + forceOverDrag[1]);
+   newVel.z() = static_cast<float>((objVel[2] - forceOverDrag[2]) * expDoMDt + forceOverDrag[2]);
++#endif
+ }
+ 
+ // Banks an object as it turns (we counteract this and then reapply it when we
+@@ -1769,8 +1817,8 @@ bool PhysComputeWalkerPosOrient(object *obj, vector *pos, matrix *orient) {
+ }
+ 
+ bool IsNodeValid(int cell, float min_vert_dot) {
+-  if (GetTerrainNormals(cell).normal1.y() >= min_vert_dot &&
+-      GetTerrainNormals(cell).normal2.y() >= min_vert_dot)
++  if (GetTerrainNormal(cell, false).y() >= min_vert_dot &&
++      GetTerrainNormal(cell, true).y() >= min_vert_dot)
+     return true;
+   else
+     return false;
+@@ -2457,6 +2505,12 @@ void do_vis_physics_sim(vis_effect *vis) {
+         total_force.x() = total_force.y() = total_force.z() = 0.0f;
+       }
+ 
++#ifdef D3_FLOAT
++      const DragStep step(vis->drag / vis->mass, Frametime);
++      const vector acc = total_force / vis->mass;
++      vis->pos += vis->velocity * step.velocity + acc * step.position;
++      vis->velocity += (acc - vis->velocity * step.rate) * step.velocity;
++#else
+       // Note: The math here is done in 64bit floats because we will run into precision problems with 32bit
+       const double forceOverDrag[3] = {total_force.x() / vis->drag, total_force.y() / vis->drag, total_force.z() / vis->drag};
+       const double frameTime = Frametime;
+@@ -2483,6 +2537,7 @@ void do_vis_physics_sim(vis_effect *vis) {
+       vis->velocity.x() = scalar(visNewVel[0]);
+       vis->velocity.y() = scalar(visNewVel[1]);
+       vis->velocity.z() = scalar(visNewVel[2]);
++#endif
+     } else {
+       vector delta_velocity = {0.0f, 0.0f, 0.0f};
+ 
+-- 
+2.98.0
+

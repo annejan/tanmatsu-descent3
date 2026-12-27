@@ -1,0 +1,123 @@
+From e241a40ba56211b9d21384183bcd8d76e0b728ae Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 03:25:23 +0100
+Subject: [PATCH 42/42] Scout plan: record and play a demo, move the robots a
+ little; checks that log
+
+record:<file>, record and play:<file> are steps of the plan. D3SCOUT_NUDGE
+moves every robot once by a tiny distance, to see how far a difference
+grows by itself. The counters of D3_CHECK log a wrong result from a place
+of its own, because the port logs the first eight lines of each place.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/demofile.cpp        |  2 +-
+ Descent3/scout_tour.cpp      | 28 ++++++++++++++++++++++++++++
+ model/polymodel.cpp          |  8 ++++++--
+ physics/findintersection.cpp |  5 ++++-
+ 4 files changed, 39 insertions(+), 4 deletions(-)
+
+diff --git a/Descent3/demofile.cpp b/Descent3/demofile.cpp
+index 5637bec..0e6546a 100644
+--- a/Descent3/demofile.cpp
++++ b/Descent3/demofile.cpp
+@@ -303,7 +303,7 @@
+ #include "demofile.h"
+ 
+ extern bool is_multi_demo;
+-static CFILE *Demo_cfp = nullptr;
++CFILE *Demo_cfp = nullptr;
+ std::filesystem::path Demo_fname;
+ std::filesystem::path Old_demo_fname;
+ static float Demo_next_frame = 0;
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 0bd3bd5..84f6992 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -76,11 +76,20 @@ static void build() {
+ #include "game.h"
+ #include "gamesequence.h"
+ #include "gamesave.h"
++#include "demofile.h"
++#include "cfile.h"
++#include "multi.h"
++#include <filesystem>
+ #include "psrand.h"
+ #include "weapon.h"
+ void FireWeaponFromPlayer(object *objp, int weapon_type, int down_count, bool down_state, float down_time);
+ #include "vecmat.h"
+ extern int32_t ps_holdrand;
++extern CFILE *Demo_cfp;
++extern std::filesystem::path Demo_fname;
++void MultiBuildMatchTables();
++void DemoWriteHeader();
++void DemoStartNewFrame();
+ extern int Level_warp_next;
+ void scout_set_load_path(const char *p);
+ 
+@@ -366,6 +375,25 @@ void scout_tour_step(long game_frame) {
+     float speed = 60;
+     sscanf(st.c_str(), "fly:%d:%f", &frames, &speed);
+     done = fly(game_frame - step_start, frames, speed);
++  } else if (st.rfind("record:", 0) == 0 || st == "record") { // record:<file> starts a demo, record alone ends it
++    if (st == "record") {
++      DemoToggleRecording();
++    } else if ((Demo_cfp = cfopen(st.c_str() + 7, "wb"))) {
++      Demo_fname = st.c_str() + 7;
++      MultiBuildMatchTables();
++      Demo_flags = DF_RECORDING;
++      DemoWriteHeader();
++      DemoStartNewFrame();
++    }
++    name = Demo_flags == DF_RECORDING ? "record" : "record-end";
++  } else if (st.rfind("play:", 0) == 0) {
++    if (game_frame == step_start) {
++      Demo_fname = st.c_str() + 5;
++      SetGameState(GAMESTATE_LOADDEMO);
++      done = false;
++    } else
++      done = game_frame - step_start >= 3;
++    name = Demo_flags == DF_PLAYBACK ? "play-ok" : "play-FAILED";
+   } else if (st == "save") {
+     const char *f = getenv("D3SCOUT_SAVEFILE");
+     bool ok = SaveGameState(f ? f : "scout.sav", "scout");
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index 53e01a1..c6a1b0e 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -2660,9 +2660,13 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+           memo->sm = nullptr;
+           SetModelAnglesAndPosTimed(po, times, 1u << i);
+           static unsigned good, wrong;
+-          (memcmp(&kept.mod_pos, &sm->mod_pos, sizeof(vector)) || memcmp(&kept.angs, &sm->angs, sizeof(angvec)) ? wrong : good)++;
+-          if (wrong || (good & (good - 1)) == 0)
++          const bool right = !memcmp(&kept.mod_pos, &sm->mod_pos, sizeof(vector)) && !memcmp(&kept.angs, &sm->angs, sizeof(angvec));
++          (right ? good : wrong)++;
++          // from two places: the port logs the first eight lines of each
++          if (!right)
+             LOG_ERROR.printf("D3_CHECK angles: %u right, %u wrong", good, wrong);
++          else if (good >= 65536 && (good & (good - 1)) == 0)
++            LOG_ERROR.printf("D3_CHECK angles: %u right, %u wrong so far", good, wrong);
+ #endif
+           sm->mod_pos = memo->mod_pos;
+           sm->angs = memo->angs;
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index 95a2376..7b7cc2d 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -931,8 +931,11 @@ static void Fvi_check(bool right) {
+     good++;
+   else
+     wrong++;
+-  if (!right || (good & (good - 1)) == 0)
++  // from two places: the port logs the first eight lines of each
++  if (!right)
+     LOG_ERROR.printf("D3_CHECK fvi: %u right, %u wrong", good, wrong);
++  else if (good >= 65536 && (good & (good - 1)) == 0)
++    LOG_ERROR.printf("D3_CHECK fvi: %u right, %u wrong so far", good, wrong);
+ }
+ #endif
+ static vector fvi_wall_sphere_offset;
+-- 
+2.98.0
+

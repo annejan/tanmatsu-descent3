@@ -22,6 +22,10 @@ enum {
   P_COUNT
 };
 int d3_part(int part); // returns the part that was current
+#include <stdint.h>
+uint32_t d3_ticks(); // of the processor
+float d3_ticks_per_us();
+long d3_game_frame();
 struct D3Part {
   int old;
   explicit D3Part(int part) : old(d3_part(part)) {}

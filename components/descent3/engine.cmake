@@ -44,9 +44,24 @@ set(D3_OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -ftrivial-auto-var-init=z
 
 # The files where a frame's time goes, in single precision: the ESP32-P4 has no double, and sqrt() in double took a
 # quarter of level 8. -O3 unrolls the loops over three coordinates. port/plugin/d3_float.h gives the C functions their float forms.
+# D3_DOUBLE=ON leaves them as upstream has them, to compare the two (host/compare.sh).
+option(D3_DOUBLE "Double precision where upstream has it" OFF)
 file(GLOB D3_FLOAT_SOURCES ${D3_UP}/physics/*.cpp ${D3_UP}/Descent3/AI*.cpp)
 list(APPEND D3_FLOAT_SOURCES ${D3_UP}/vecmat/vector.cpp ${D3_UP}/fix/fix.cpp ${D3_UP}/model/polymodel.cpp
-    ${D3_UP}/Descent3/object.cpp ${D3_UP}/Descent3/viseffect.cpp ${D3_UP}/Descent3/collide.cpp
-    ${D3_UP}/Descent3/BOA.cpp ${D3_UP}/Descent3/WeaponFire.cpp ${D3_UP}/sndlib/hlsoundlib.cpp)
-set_source_files_properties(${D3_FLOAT_SOURCES} PROPERTIES COMPILE_FLAGS
-    "-O3 -fsingle-precision-constant -fno-math-errno -include ${D3_HERE}/port/plugin/d3_float.h")
+    ${D3_UP}/model/newstyle.cpp ${D3_UP}/sndlib/hlsoundlib.cpp)
+foreach(f object viseffect collide BOA WeaponFire terrain TerrainSearch terrainrender render renderobject aipath aigoal
+        aistuff bnode fireball hud huddisplay gauges cockpit lighting smallviews)
+    if(EXISTS ${D3_UP}/Descent3/${f}.cpp)
+        list(APPEND D3_FLOAT_SOURCES ${D3_UP}/Descent3/${f}.cpp)
+    endif()
+endforeach()
+# D3_CHECK=ON does the full work beside each shortcut and logs "D3_CHECK ... wrong" where they differ
+option(D3_CHECK "Check the shortcuts" OFF)
+if(D3_CHECK)
+    list(APPEND D3_DEFINES D3_CHECK=1)
+endif()
+if(NOT D3_DOUBLE)
+    list(APPEND D3_DEFINES D3_FLOAT=1)
+    set_source_files_properties(${D3_FLOAT_SOURCES} PROPERTIES COMPILE_FLAGS
+        "-O3 -fsingle-precision-constant -fno-math-errno -include ${D3_HERE}/port/plugin/d3_float.h")
+endif()

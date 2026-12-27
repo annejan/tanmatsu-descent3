@@ -1,0 +1,370 @@
+From 6623c12ee6ae1a372ad6b574a8f593b75f4ab387 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 02:58:40 +0100
+Subject: [PATCH 41/42] Saving with shards in the air no longer crashes; face
+ boxes as integers
+
+SGSObjects() took the model number of every object, and shards and splinters
+keep other data in that place, so a save while glass flies could read any
+address. Found in level 8 after a tour.
+
+The box of a face is compared in its own steps of 1/8 unit, without turning
+six numbers into floats per face. Pairs of letters of the HUD are looked up
+once. The state of the tours is equal frame by frame.
+
+The sizes of the stores go back at the start of a load, and what the stores
+hold counts when they are set again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesave.cpp        | 15 +++++----
+ Descent3/loadstate.cpp       |  6 ++++
+ Descent3/room_external.h     | 22 ++++++++++++++
+ Descent3/scout_tour.cpp      |  8 +++++
+ grtext/grfont.cpp            | 59 ++++++++++++++++++++----------------
+ physics/findintersection.cpp | 22 ++++++++------
+ sndlib/sdlsound.cpp          | 18 +++++++++--
+ sndlib/sdlsound.h            |  1 +
+ 8 files changed, 106 insertions(+), 45 deletions(-)
+
+diff --git a/Descent3/gamesave.cpp b/Descent3/gamesave.cpp
+index 26b3686..dfce4f1 100644
+--- a/Descent3/gamesave.cpp
++++ b/Descent3/gamesave.cpp
+@@ -1055,7 +1055,10 @@ void SGSObjects(CFILE *fp) {
+ 
+   for (i = 0; i <= Highest_object_index; i++) {
+     object *op = &Objects[i];
+-    poly_model *pm = GetPolymodelPointer(op->rtype.pobj_info.model_num);
++    // Shards and splinters keep other data where the model number of the others is, so only a polygon object has one
++    const poly_model *pm =
++        (op->flags & OF_POLYGON_OBJECT) ? GetPolymodelPointer(op->rtype.pobj_info.model_num) : nullptr;
++    const int n_attach = pm ? pm->n_attach : 0;
+ 
+     gs_WriteInt(fp, 0xBADB0B);
+     // we don't save deleted objects or room objects since they're reconstructed on loadlevel
+@@ -1120,14 +1123,14 @@ void SGSObjects(CFILE *fp) {
+               op->attach_parent_handle);
+     }
+ 
+-    gs_WriteInt(fp, pm->n_attach);
+-    if (pm->n_attach) {
+-      LOG_DEBUG.printf("Object %d has %d attach points.", i, pm->n_attach);
++    gs_WriteInt(fp, n_attach);
++    if (n_attach) {
++      LOG_DEBUG.printf("Object %d has %d attach points.", i, n_attach);
+ 
+       if (op->attach_children) {
+         gs_WriteInt(fp, 1);
+ 
+-        for (j = 0; j < pm->n_attach; j++)
++        for (j = 0; j < n_attach; j++)
+           gs_WriteInt(fp, op->attach_children[j]);
+       } else {
+         gs_WriteInt(fp, 0);
+@@ -1196,7 +1199,7 @@ void SGSObjects(CFILE *fp) {
+     INSURE_SAVEFILE;
+ 
+     // dynamic weapon battery info!!
+-    SGSObjWB(fp, op, (op->type == OBJ_PLAYER) ? MAX_WBS_PER_OBJ : pm->num_wbs);
++    SGSObjWB(fp, op, (op->type == OBJ_PLAYER) ? MAX_WBS_PER_OBJ : pm ? pm->num_wbs : 0);
+ 
+     INSURE_SAVEFILE;
+ 
+diff --git a/Descent3/loadstate.cpp b/Descent3/loadstate.cpp
+index 17f969e..ab4e206 100644
+--- a/Descent3/loadstate.cpp
++++ b/Descent3/loadstate.cpp
+@@ -258,7 +258,13 @@ void IncreaseRestoreCount(const std::filesystem::path &file) {
+ 
+ extern bool IsRestoredGame;
+ 
++#ifdef D3_BADGE
++void d3_share_memory(bool level_loads); // the port: sizes of the stores
++#endif
+ int LoadGameState(const std::filesystem::path &pathname) {
++#ifdef D3_BADGE
++  d3_share_memory(true); // the save file and the old level are in memory together
++#endif
+   int retval = LGS_OK;
+   char desc[GAMESAVE_DESCLEN + 1];
+   char path[_MAX_PATH];
+diff --git a/Descent3/room_external.h b/Descent3/room_external.h
+index f96bbea..fff19b3 100644
+--- a/Descent3/room_external.h
++++ b/Descent3/room_external.h
+@@ -208,6 +208,28 @@ struct face {
+   box_corner<true> max_xyz;
+ };
+ 
++// The box of a path in the steps of box_coord, to test many faces against it with integers.  misses() is what the
++// comparison of the floats gives: a whole number is above x when it is above floor(x).
++struct box_steps {
++  int low[3], high[3];
++  void set(const vector &min, const vector &max) {
++    const float a[3] = {min.x(), min.y(), min.z()}, b[3] = {max.x(), max.y(), max.z()};
++    for (int i = 0; i < 3; i++) {
++      const float l = a[i] * 8, h = b[i] * 8;
++      low[i] = l >= 32767 ? 32767 : l <= -32768 ? -32768 : up((int)l, l);
++      high[i] = h <= -32768 ? -32768 : h >= 32767 ? 32767 : down((int)h, h);
++    }
++  }
++  bool misses(const face &f) const {
++    return f.min_xyz.v[0].raw > high[0] || f.min_xyz.v[1].raw > high[1] || f.min_xyz.v[2].raw > high[2] ||
++           f.max_xyz.v[0].raw < low[0] || f.max_xyz.v[1].raw < low[1] || f.max_xyz.v[2].raw < low[2];
++  }
++
++private:
++  static int up(int i, float f) { return i < f ? i + 1 : i; }
++  static int down(int i, float f) { return i > f ? i - 1 : i; }
++};
++
+ // Portal flags
+ #define PF_RENDER_FACES 1        // render the face(s) in the portal
+ #define PF_RENDERED_FLYTHROUGH 2 // allow flythrough of rendered faces
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 7deac56..0bd3bd5 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -333,6 +333,14 @@ void scout_tour_step(long game_frame) {
+     pagein_bytes = Bitmap_store_pagein_bytes;
+     fprintf(f, "S %ld %08x %08x\n", game_frame, state_hash(), scout_poly_hash(true));
+   }
++  // D3SCOUT_NUDGE=x: every robot moves by x units once, to see how far a tiny difference grows
++  if (const char *n = game_frame == 5 ? getenv("D3SCOUT_NUDGE") : nullptr)
++    for (int i = 0; i <= Highest_object_index; i++)
++      if (Objects[i].type == OBJ_ROBOT) {
++        vector pos = Objects[i].pos;
++        pos.x() += (float)atof(n);
++        ObjSetPos(&Objects[i], &pos, Objects[i].roomnum, nullptr, false);
++      }
+   if (per < 0) {
+     const char *t = getenv("D3SCOUT_TOUR");
+     per = t ? atoi(t) : 0;
+diff --git a/grtext/grfont.cpp b/grtext/grfont.cpp
+index 5df0e6d..5b1c5ee 100644
+--- a/grtext/grfont.cpp
++++ b/grtext/grfont.cpp
+@@ -121,6 +121,8 @@
+ #include "pserror.h"
+ #include "renderer.h"
+ 
++static uint32_t Kern_generation; // one more for each kerning table that is read
++
+ const int MAX_FONTS = 16, MAX_FONT_BITMAPS = 32;
+ 
+ #define FT_UPPERCASE 128
+@@ -341,6 +343,7 @@ int grfont_Load(const char *fname) {
+   //	Read in kerning data
+   if (fnt.flags & FT_KERNED) {
+     int n_pairs = (int)READ_FONT_SHORT(ff);
++    Kern_generation++;
+     fnt.kern_data = mem_rmalloc<uint8_t>(sizeof(uint8_t) * 3 * (n_pairs + 1));
+     for (i = 0; i < n_pairs; i++) {
+       fnt.kern_data[i * 3] = READ_FONT_BYTE(ff);
+@@ -495,6 +498,7 @@ bool grfont_LoadTemplate(const char *fname, tFontTemplate *ft) {
+ 
+   if (ft_flags & FT_KERNED) {
+     int n_pairs = (int)READ_FONT_SHORT(ff);
++    Kern_generation++;
+     ft->kern_data = mem_rmalloc<uint8_t>(sizeof(uint8_t) * 3 * (n_pairs + 1));
+     for (i = 0; i < n_pairs; i++) {
+       ft->kern_data[i * 3] = READ_FONT_BYTE(ff);
+@@ -588,6 +592,7 @@ bool grfont_SetTemplate(const char *pathname, const tFontTemplate *ft) {
+   //	Read in kerning data
+   if (fnt.flags & FT_KERNED) {
+     int n_pairs = (int)READ_FONT_SHORT(ffin);
++    Kern_generation++;
+     fnt.kern_data = mem_rmalloc<uint8_t>(sizeof(uint8_t) * 3 * (n_pairs + 1));
+     for (i = 0; i < n_pairs; i++) {
+       fnt.kern_data[i * 3] = READ_FONT_BYTE(ffin);
+@@ -705,6 +710,7 @@ bool grfont_SetKerning(int font, uint8_t *kern_data) {
+     while (kern_data[n_pairs * 3] != 255)
+       n_pairs++;
+ 
++    Kern_generation++;
+     oldft->font.kern_data = (uint8_t *)mem_malloc((n_pairs + 1) * 3 * sizeof(uint8_t));
+     n_pairs = 0;
+     while (kern_data[n_pairs * 3] != 255) {
+@@ -1104,35 +1110,36 @@ uint16_t *grfont_GetRawCharacterData(int font, int ch, int *w, int *h, bool *mon
+ }
+ 
+ //	returns a character's width
+-int grfont_GetKernedSpacing(int font, int ch1, int ch2) {
+-  tFontFileInfo *ft;
++// A line of the HUD asks for each pair of letters several times a frame, so the last answers are kept
++static int KernedSpacing(const uint8_t *kern, int ch1, int ch2) {
++  static struct {
++    const uint8_t *kern;
++    uint32_t generation;
++    int16_t pair;
++    int8_t space;
++  } known[256];
++  if (!kern)
++    return 0;
++  const uint32_t pair = (uint8_t)ch1 << 8 | (uint8_t)ch2;
++  auto &k = known[(pair * 40503u + (uint32_t)((uintptr_t)kern >> 4)) >> 4 & 255];
++  if (k.kern == kern && k.generation == Kern_generation && (uint16_t)k.pair == pair)
++    return k.space;
++  k = {kern, Kern_generation, (int16_t)pair, 0};
++  for (; kern[0] != 255; kern += 3)
++    if (kern[0] == (uint8_t)ch1 && kern[1] == (uint8_t)ch2) {
++      k.space = (int8_t)kern[2];
++      break;
++    }
++  return k.space;
++}
+ 
++int grfont_GetKernedSpacing(int font, int ch1, int ch2) {
+   ASSERT(font > -1 && font < MAX_FONTS);
+-
+-  ft = &Fonts[font].font;
+-
+-  if (ft->kern_data) {
+-    uint8_t *kern = ft->kern_data;
+-    while (kern[0] != 255) {
+-      if (ch1 == kern[0] && ch2 == kern[1]) {
+-        return (int)((int8_t)kern[2]);
+-      }
+-      kern += 3;
+-    }
+-  }
+-  return 0;
++  return KernedSpacing(Fonts[font].font.kern_data, ch1, ch2);
+ }
+ 
+-//	returns a character's width
+ int grfont_GetKernedSpacingTemp(const tFontTemplate *ft, int ch1, int ch2) {
+-  if (ft->kern_data) {
+-    uint8_t *kern = ft->kern_data;
+-    while (kern[0] != 255) {
+-      if (ch1 == kern[0] && ch2 == kern[1]) {
+-        return (int)((int8_t)kern[2]);
+-      }
+-      kern += 3;
+-    }
+-  }
+-  return 0;
++  return KernedSpacing(ft->kern_data, ch1, ch2);
+ }
++
++//	returns a character's width
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index 9b634ad..95a2376 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -920,6 +920,7 @@ static uint16_t fvi_cells_obj_visited[MAX_CELLS_VISITED];
+ 
+ // Fvi wall collision stuff
+ static float fvi_wall_sphere_rad;
++static box_steps fvi_wall_steps; // fvi_wall_min_xyz and fvi_wall_max_xyz
+ 
+ // The quick rejections below must never drop a hit.  A build with D3_CHECK does the full test as well and counts.
+ static bool Fvi_check_all = false;
+@@ -1893,6 +1894,7 @@ inline void compute_movement_AABB(void) {
+       }
+     }
+   }
++  fvi_wall_steps.set(fvi_wall_min_xyz, fvi_wall_max_xyz);
+ }
+ 
+ inline bool object_object_AABB(object *obj1, object *obj2) {
+@@ -2373,6 +2375,8 @@ internal_try_again:
+     new_pos.x() -= (scalar)10000000;
+     min_xyz.x() -= (scalar)10000000;
+   }
++  box_steps steps;
++  steps.set(min_xyz, max_xyz);
+   //	mprintf(0, "Checking room %d ", ROOMNUM(cur_room));
+ 
+   // sort shit
+@@ -2427,7 +2431,7 @@ internal_try_again:
+         if (cur_room->faces[i].flags & FF_NOT_SHELL)
+           continue;
+ 
+-        if (!room_manual_AABB(&cur_room->faces[i], &min_xyz, &max_xyz))
++        if (steps.misses(cur_room->faces[i]))
+           continue;
+ 
+         f_backface = false;
+@@ -4663,17 +4667,15 @@ int fvi_room(int room_index, int from_portal, int room_obj) {
+           cur_face = &cur_room->faces[*cur_face_index_ptr];
+           cur_face_index_ptr++;
+ 
+-          const vector face_max = cur_face->max_xyz, face_min = cur_face->min_xyz;
+-          const vector *cf_max = &face_max;
+-          const vector *cf_min = &face_min;
+-
+-          if (cf_min->x() > fvi_wall_max_xyz.x() || cf_min->y() > fvi_wall_max_xyz.y() || cf_min->z() > fvi_wall_max_xyz.z() ||
+-              cf_max->x() < fvi_wall_min_xyz.x() || cf_max->y() < fvi_wall_min_xyz.y() || cf_max->z() < fvi_wall_min_xyz.z())
++          if (fvi_wall_steps.misses(*cur_face))
+             continue;
+ 
+-          if (fvi_zero_rad && !FastVectorBBox((float *)cf_min, (float *)cf_max, (float *)fvi_query_ptr->p0,
+-                                              (float *)&fvi_movement_delta))
+-            continue;
++          if (fvi_zero_rad) {
++            const vector face_max = cur_face->max_xyz, face_min = cur_face->min_xyz;
++            if (!FastVectorBBox((float *)&face_min, (float *)&face_max, (float *)fvi_query_ptr->p0,
++                                (float *)&fvi_movement_delta))
++              continue;
++          }
+ 
+           portal_num = cur_face->portal_num;
+           if (portal_num >= 0 && portal_num == from_portal)
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index e24325d..c735e05 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -620,13 +620,18 @@ static int SoundStoreSize(const sound_file_info &f) {
+   return f.sample_16bit ? f.sample_length * 2 : f.sample_8bit ? f.sample_length : 0;
+ }
+ 
++int Sound_store_bytes() {
++  int total = 0;
++  for (auto &f : SoundFiles)
++    total += SoundStoreSize(f);
++  return total;
++}
++
+ void lnxsound::SoundStoreTrim(int keep) {
+   if (Sound_store_limit < 0)
+     return;
+-  int total = 0;
++  int total = Sound_store_bytes();
+   bool playing[MAX_SOUND_FILES] = {};
+-  for (auto &f : SoundFiles)
+-    total += SoundStoreSize(f);
+   for (auto &slot : sound_cache)
+     if (slot.m_status != SSF_UNUSED && !(slot.m_status & SSF_PLAY_STREAMING) && slot.m_sound_index >= 0)
+       playing[Sounds[slot.m_sound_index].sample_index] = true;
+@@ -648,7 +653,14 @@ void lnxsound::SoundStoreTrim(int keep) {
+   }
+ }
+ 
++static lnxsound *Sound_store_owner; // the last one that loaded a sound
++void Sound_store_trim() {            // down to a limit that is lower now
++  if (Sound_store_owner)
++    Sound_store_owner->SoundStoreTrim(-1);
++}
++
+ bool lnxsound::CheckAndForceSoundDataAlloc(int sound_index) {
++  Sound_store_owner = this;
+   int sound_file_index = Sounds[sound_index].sample_index;
+ 
+   //	ASSERT(sound_file_index >= 0 && sound_file_index < MAX_SOUND_FILES);
+diff --git a/sndlib/sdlsound.h b/sndlib/sdlsound.h
+index f350f7f..694ac49 100644
+--- a/sndlib/sdlsound.h
++++ b/sndlib/sdlsound.h
+@@ -101,6 +101,7 @@ public:
+   void PauseSounds() override;
+   void ResumeSounds() override;
+   bool CheckAndForceSoundDataAlloc(int sound_file_index) override;
++public:
+   void SoundStoreTrim(int keep);
+ 
+   // Begin sound frame
+-- 
+2.98.0
+

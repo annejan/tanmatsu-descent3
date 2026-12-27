@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "tpk_crashlog.h"
 #include "tpk_profiler.h"
@@ -89,6 +90,42 @@ void d3_host_profile(bool on) {
         ESP_LOGI(TAG, "Profile saved: d3-profile.bin");
     }
 }
+static void fatal(const char* message);
+
+// ---- the drawing test (plugin/d3_draw.cpp) ----
+void* d3_host_fast_memory(size_t n) {
+    return heap_caps_calloc(1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static TaskHandle_t      other_task;
+static SemaphoreHandle_t other_done;
+static void (*other_work)(void*);
+static void* other_arg;
+static void other_main(void* arg) {
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        other_work(other_arg);
+        xSemaphoreGive(other_done);
+    }
+}
+void d3_host_other_core_start(void (*work)(void*), void* arg) {
+    if (other_task == NULL) {
+        other_done = xSemaphoreCreateBinary();
+        if (other_done == NULL || xTaskCreatePinnedToCore(other_main, "d3-draw", 8192, NULL, 4, &other_task, 1) != pdPASS) {
+            fatal("No memory for the drawing task.");
+        }
+    }
+    other_work = work;
+    other_arg  = arg;
+    xTaskNotifyGive(other_task);
+}
+void d3_host_other_core_wait(void) {
+    xSemaphoreTake(other_done, portMAX_DELAY);
+}
+void d3_host_picture(const uint16_t* rgb565, int w, int h, int number) {
+    (void)rgb565, (void)w, (void)h, (void)number;
+}
+
 void d3_host_io(char mark) {
     tpk_profiler_io = mark == 'O'   ? TPK_PROFILER_IO_OPEN
                       : mark == 'S' ? TPK_PROFILER_IO_SEEK

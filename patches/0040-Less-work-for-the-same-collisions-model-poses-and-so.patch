@@ -1,0 +1,521 @@
+From 8739a1d1a15a82aef77a3106484d419832eaff68 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 02:52:16 +0100
+Subject: [PATCH 40/42] Less work for the same collisions, model poses and
+ sounds; a flight for the tour
+
+Each shortcut gives the same state of the game, frame by frame, in the
+tours of levels 1 and 8, and a build with D3_CHECK does the full work
+beside it and counts differences (none in 650,000 poses and 520,000
+rejected collision tests):
+- An edge that is far from the path is rejected before three square roots
+  and a matrix.
+- A terrain cell is tested as a box before the normals of its triangles.
+- check_hit_obj() asks for the boxes of the objects first.
+- The pose of a submodel at a moment is kept (256 entries), because each gun
+  point and each collision test sets the whole model again.
+- The list of sounds knows its end and its first free entry.
+- A sound that starts too far away to hear is not read from the card.
+
+The stores get what a level leaves over (d3_share_memory in the port).
+fly:<frames>:<speed> in the plan flies from room to room without jumps.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/LoadLevel.cpp       |  6 +++
+ Descent3/scout_tour.cpp      | 85 ++++++++++++++++++++++++++++++++++--
+ model/polymodel.cpp          | 41 +++++++++++++++++
+ physics/findintersection.cpp | 64 +++++++++++++++++++++++++++
+ sndlib/hlsoundlib.cpp        | 41 ++++++++++-------
+ sndlib/hlsoundlib.h          | 10 ++---
+ sndlib/sdlsound.cpp          |  2 +
+ 7 files changed, 223 insertions(+), 26 deletions(-)
+
+diff --git a/Descent3/LoadLevel.cpp b/Descent3/LoadLevel.cpp
+index a69c262..58ed00c 100644
+--- a/Descent3/LoadLevel.cpp
++++ b/Descent3/LoadLevel.cpp
+@@ -3690,7 +3690,13 @@ extern bool Disable_editor_rendering;
+ #define LEVEL_LOADED_PCT_CALC (filelen) ? (float)(chunk_size + chunk_start) / (float)filelen : 0.0f
+ // Load a level file
+ // Returns 1 if file read ok, else 0
++#ifdef D3_BADGE
++void d3_share_memory(bool level_loads); // the port: sizes of the stores
++#endif
+ int LoadLevel(char *filename, void (*cb_fn)(const char *, int, int)) {
++#ifdef D3_BADGE
++  d3_share_memory(true);
++#endif
+   CFILE *ifile;
+   int n, i, retval = 1;
+ 
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index bd4ec4a..7deac56 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -8,7 +8,7 @@
+ #include <cstdlib>
+ #include <string>
+ #include <vector>
+-extern int Num_vis_effects;
++extern int Num_vis_effects, Sound_store_pageins;
+ 
+ #include "bitmap.h"
+ #include "lightmap.h"
+@@ -179,6 +179,77 @@ static bool tour(long game_frame, int per) { // true when done
+   return false;
+ }
+ 
++// fly:<frames>:<speed>: the player flies through the level without a jump, from room to room through the portals and back,
++// at <speed> units a second (60 when absent).  The load of textures and models of a flight is that of play.
++struct Leg {
++  vector to;
++  int roomnum;
++};
++static std::vector<Leg> legs;
++
++static void legs_from(int r, std::vector<bool> &seen) {
++  seen[r] = true;
++  const room &rp = Rooms[r];
++  for (int p = 0; p < rp.num_portals; p++) {
++    int c = rp.portals[p].croom;
++    if (c < 0 || seen[c] || !Rooms[c].used || (Rooms[c].flags & RF_EXTERNAL))
++      continue;
++    legs.push_back({rp.portals[p].path_pnt, r});
++    legs.push_back({Rooms[c].path_pnt, c});
++    legs_from(c, seen);
++    legs.push_back({rp.portals[p].path_pnt, c});
++    legs.push_back({rp.path_pnt, r});
++  }
++}
++
++static bool fly(long frame, int frames, float speed) { // true when done
++  static size_t leg;
++  if (frame == 0) {
++    ScoutHostScope hs;
++    legs.clear();
++    leg = 0;
++    std::vector<bool> seen(Highest_room_index + 1);
++    // the start first, then what can be reached only over the terrain
++    if (!ROOMNUM_OUTSIDE(Player_object->roomnum))
++      legs_from(Player_object->roomnum, seen);
++    for (int r = 0; r <= Highest_room_index; r++)
++      if (Rooms[r].used && !seen[r] && !(Rooms[r].flags & RF_EXTERNAL)) {
++        legs.push_back({Rooms[r].path_pnt, r | (1 << 30)}); // jump
++        legs_from(r, seen);
++      }
++    Players[Player_num].flags |= PLAYER_FLAGS_INVULNERABLE;
++    if (FILE *f = scout_log_file())
++      fprintf(f, "# fly: %zu legs\n", legs.size());
++  }
++  if (frame >= frames || leg >= legs.size())
++    return true;
++  vector pos = Player_object->pos;
++  int roomnum = Player_object->roomnum;
++  matrix orient = Player_object->orient;
++  for (float left = speed * Frametime; leg < legs.size();) {
++    const Leg &l = legs[leg];
++    roomnum = l.roomnum & ~(1 << 30);
++    vector d = l.to - pos;
++    float dist = vm_GetMagnitude(&d);
++    if (dist > .01f)
++      vm_VectorToMatrix(&orient, &d, nullptr, nullptr);
++    if (!(l.roomnum & (1 << 30)) && dist > left) {
++      pos += d * (left / dist);
++      break;
++    }
++    pos = l.to;
++    left -= dist;
++    leg++;
++    if (left <= 0 || (l.roomnum & (1 << 30)))
++      break;
++  }
++  Player_object->movement_type = MT_NONE;
++  Player_object->mtype.phys_info.velocity = vector{};
++  Player_object->mtype.phys_info.rotvel = vector{};
++  ObjSetPos(Player_object, &pos, roomnum, &orient, false);
++  return false;
++}
++
+ void scout_tour_step(long game_frame) {
+   static int per = -1;
+   if (game_frame == 0) {
+@@ -252,9 +323,10 @@ void scout_tour_step(long game_frame) {
+       fprintf(f, "N level %d bitmaps %d of %d textures %d of %d models %d of %d types %d of %d files %d of %d\n", stat_level, bms,
+               MAX_BITMAPS, texs, MAX_TEXTURES, pms, MAX_POLY_MODELS, ids, MAX_OBJECT_IDS, files, MAX_GAMEFILES);
+     }
+-    static int pageins, pagein_bytes, lm_pageins, pm_pageins;
+-    fprintf(f, "B %ld store %d pageins %d bytes %d lightmaps %d pageins %d models %d pageins %d vis %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
+-            Bitmap_store_pagein_bytes - pagein_bytes, Lightmap_store_bytes, Lightmap_store_pageins - lm_pageins, Model_store_bytes, Model_store_pageins - pm_pageins, Num_vis_effects);
++    static int pageins, pagein_bytes, lm_pageins, pm_pageins, snd_pageins;
++    fprintf(f, "B %ld store %d pageins %d bytes %d lightmaps %d pageins %d models %d pageins %d vis %d sounds %d\n", game_frame, Bitmap_store_bytes, Bitmap_store_pageins - pageins,
++            Bitmap_store_pagein_bytes - pagein_bytes, Lightmap_store_bytes, Lightmap_store_pageins - lm_pageins, Model_store_bytes, Model_store_pageins - pm_pageins, Num_vis_effects, Sound_store_pageins - snd_pageins);
++    snd_pageins = Sound_store_pageins;
+     pm_pageins = Model_store_pageins;
+     lm_pageins = Lightmap_store_pageins;
+     pageins = Bitmap_store_pageins;
+@@ -281,6 +353,11 @@ void scout_tour_step(long game_frame) {
+     done = tour(game_frame, per);
+   } else if (st.rfind("wait:", 0) == 0) {
+     done = game_frame - step_start >= atoi(st.c_str() + 5);
++  } else if (st.rfind("fly:", 0) == 0) {
++    int frames = 0;
++    float speed = 60;
++    sscanf(st.c_str(), "fly:%d:%f", &frames, &speed);
++    done = fly(game_frame - step_start, frames, speed);
+   } else if (st == "save") {
+     const char *f = getenv("D3SCOUT_SAVEFILE");
+     bool ok = SaveGameState(f ? f : "scout.sav", "scout");
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index 4004424..53e01a1 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -740,6 +740,7 @@ int AllocPolyModel() {
+   return -1;
+ }
+ 
++static uint32_t Angle_memo_generation = 1; // a new one when a model is freed, see SetModelAnglesAndPosTimed()
+ int Model_store_limit = 1000000; // bytes, -1: no limit
+ int Model_store_bytes = 0, Model_store_pageins = 0;
+ static uint32_t Model_last_use[MAX_POLY_MODELS], Model_bytes[MAX_POLY_MODELS], Model_clock;
+@@ -761,6 +762,7 @@ static void FreePolymodelSlots(int i) {
+ static void FreePolymodelParts(int i, bool keep_slots) {
+   int t;
+ 
++  Angle_memo_generation++;
+   Model_store_bytes -= Model_bytes[i];
+   Model_bytes[i] = 0;
+ 
+@@ -2616,6 +2618,17 @@ void SetPolymodelEffect(polymodel_effect *poly_effect) { Polymodel_effect = *pol
+ 
+ // Given a model pointer and an array of floats that go from 0..1, calculate the interpolated
+ // position/angle of each corresponding subobject
++// The same models are set to the same moments many times a frame (each gun point, each collision test), and the angles
++// come from a matrix.  This keeps the last results.  Turrets and rotators are not kept.
++struct angle_memo {
++  const bsp_info *sm;
++  float time;
++  uint32_t generation;
++  vector mod_pos;
++  angvec angs;
++};
++static angle_memo Angle_memo[256];
++
+ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t subobj_flags) {
+   int i;
+ 
+@@ -2632,6 +2645,31 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+       if (!(subobj_flags & (1 << i)))
+         continue;
+ 
++      angle_memo *memo = nullptr;
++      if (!(sm->flags & (SOF_TURRET | SOF_ROTATE)) && sm->num_key_angles > 1) {
++        uint32_t bits;
++        memcpy(&bits, &normalized_time[i], sizeof(bits));
++        bits ^= (uint32_t)((uintptr_t)sm >> 3);
++        bits *= 2654435769u;
++        memo = &Angle_memo[bits >> 24];
++        if (memo->sm == sm && memo->time == normalized_time[i] && memo->generation == Angle_memo_generation) {
++#ifdef D3_CHECK
++          float times[MAX_SUBOBJECTS];
++          std::copy(normalized_time, normalized_time + po->n_models, times);
++          const angle_memo kept = *memo;
++          memo->sm = nullptr;
++          SetModelAnglesAndPosTimed(po, times, 1u << i);
++          static unsigned good, wrong;
++          (memcmp(&kept.mod_pos, &sm->mod_pos, sizeof(vector)) || memcmp(&kept.angs, &sm->angs, sizeof(angvec)) ? wrong : good)++;
++          if (wrong || (good & (good - 1)) == 0)
++            LOG_ERROR.printf("D3_CHECK angles: %u right, %u wrong", good, wrong);
++#endif
++          sm->mod_pos = memo->mod_pos;
++          sm->angs = memo->angs;
++          continue;
++        }
++      }
++
+       if (sm->num_key_pos <= 1) {
+         sm->mod_pos = vector{};
+         goto do_angles;
+@@ -2677,6 +2715,7 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+         if (normalized_time[i] == 1.0) {
+           matrix last_matrix = po->submodel[i].keyframe_matrix[sm->num_key_angles - 1];
+           vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &last_matrix);
++          *memo = {sm, normalized_time[i], Angle_memo_generation, sm->mod_pos, sm->angs};
+           continue;
+         }
+ 
+@@ -2691,6 +2730,7 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+         if (current_frame == sm->num_key_angles - 1) {
+           matrix last_matrix = po->submodel[i].keyframe_matrix[sm->num_key_angles - 1];
+           vm_ExtractAnglesFromMatrix(&po->submodel[i].angs, &last_matrix);
++          *memo = {sm, normalized_time[i], Angle_memo_generation, sm->mod_pos, sm->angs};
+           continue;
+         } else {
+           int ticks_between_frames = sm->rot_start_time[current_frame + 1] - sm->rot_start_time[current_frame];
+@@ -2704,6 +2744,7 @@ void SetModelAnglesAndPosTimed(poly_model *po, float *normalized_time, uint32_t
+               ((matrix(sm->keyframe_matrix[current_frame + 1]) - matrix(sm->keyframe_matrix[current_frame])) * normal_state_time);
+ 
+           vm_ExtractAnglesFromMatrix(&sm->angs, &dest_matrix);
++          *memo = {sm, normalized_time[i], Angle_memo_generation, sm->mod_pos, sm->angs};
+         }
+ 
+       } else {
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index 9862cca..9b634ad 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -854,6 +854,7 @@
+  * $NoKeywords: $
+  */
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <cstring>
+ 
+@@ -919,6 +920,20 @@ static uint16_t fvi_cells_obj_visited[MAX_CELLS_VISITED];
+ 
+ // Fvi wall collision stuff
+ static float fvi_wall_sphere_rad;
++
++// The quick rejections below must never drop a hit.  A build with D3_CHECK does the full test as well and counts.
++static bool Fvi_check_all = false;
++#ifdef D3_CHECK
++static void Fvi_check(bool right) {
++  static unsigned good, wrong;
++  if (right)
++    good++;
++  else
++    wrong++;
++  if (!right || (good & (good - 1)) == 0)
++    LOG_ERROR.printf("D3_CHECK fvi: %u right, %u wrong", good, wrong);
++}
++#endif
+ static vector fvi_wall_sphere_offset;
+ static vector fvi_wall_sphere_p0;
+ static vector fvi_wall_sphere_p1;
+@@ -1310,6 +1325,25 @@ int check_vector_to_cylinder(vector *colp, vector *intp, float *col_dist, vector
+   vector inte[4];
+ 
+   mvec3d = *p1 - *p0;
++
++  // Most edges are far from the path: the distance of the two lines says so without a normalized vector.  Lines that are
++  // nearly parallel take the long way.
++  const vector across = vm_Cross3Product(mvec3d, edgevec);
++  const float across2 = vm_Dot3Product(across, across);
++  if (across2 > .0001f * vm_Dot3Product(mvec3d, mvec3d) * vm_Dot3Product(edgevec, edgevec)) {
++    const float apart = vm_Dot3Product(*p0 - *ep0, across), near_rad = rad * 1.05f + .05f;
++    if (apart * apart > near_rad * near_rad * across2 && !Fvi_check_all) {
++#ifdef D3_CHECK
++      vector c, n, w;
++      float d;
++      Fvi_check_all = true;
++      Fvi_check(!check_vector_to_cylinder(&c, &n, &d, &w, p0, p1, rad, ep0, ep1));
++      Fvi_check_all = false;
++#endif
++      return 0;
++    }
++  }
++
+   vector_len3d = vm_NormalizeVector(&mvec3d);
+ 
+   edge_len = vm_NormalizeVector(&edgevec);
+@@ -3331,6 +3365,9 @@ void check_hit_obj(int objnum) {
+   int m_obj_index = fvi_query_ptr->thisobjnum;
+   object *m_obj = &Objects[m_obj_index];
+ 
++  // First what most objects fail.  All tests up to the switch only read.
++  if (!object_movement_AABB(&Objects[objnum]))
++    return;
+   if (!(fvi_query_ptr->flags & FQ_CHECK_OBJS) && (obj->type != OBJ_ROOM))
+     return;
+   if ((fvi_query_ptr->flags & (FQ_IGNORE_EXTERNAL_ROOMS)) && (obj->type == OBJ_ROOM))
+@@ -3793,6 +3830,25 @@ vertex_ptr_list, face_normal);
+         return;
+ }
+ */
++// True if the box around the path that check_terrain_node() tests does not touch the box of the cell's two triangles.
++static bool fvi_path_misses_cell(int node) {
++  const int cx = node % TERRAIN_WIDTH, cz = node / TERRAIN_WIDTH;
++  if (cx == TERRAIN_WIDTH - 1 || cz == TERRAIN_DEPTH - 1)
++    return false;
++  const float size = TERRAIN_SIZE, x = cx * size, z = cz * size;
++  const float r = std::max(fvi_query_ptr->rad, fvi_wall_sphere_rad) * 1.05f + .05f;
++  const auto apart = [r](float a, float b, float c, float d, float low, float high) {
++    return std::max(std::max(a, b), std::max(c, d)) + r < low || std::min(std::min(a, b), std::min(c, d)) - r > high;
++  };
++  const vector &a = *fvi_query_ptr->p0, &b = fvi_hit_data_ptr->hit_pnt, &c = fvi_wall_sphere_p0, &d = fvi_wall_sphere_p1;
++  if (apart(a.x(), b.x(), c.x(), d.x(), x, x + size) || apart(a.z(), b.z(), c.z(), d.z(), z, z + size))
++    return true;
++  const float h0 = Terrain_seg[node].y, h1 = Terrain_seg[node + 1].y, h2 = Terrain_seg[node + TERRAIN_WIDTH].y,
++              h3 = Terrain_seg[node + TERRAIN_WIDTH + 1].y;
++  return apart(a.y(), b.y(), c.y(), d.y(), std::min(std::min(h0, h1), std::min(h2, h3)),
++               std::max(std::max(h0, h1), std::max(h2, h3)));
++}
++
+ // checks for collisions within a given terrain node (fvi_sub minus the recursiveness).
+ // If f_check_local_nodes is set, it will look in surrounding nodes.
+ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_check_ground) {
+@@ -3867,7 +3923,12 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+         !(fvi_query_ptr->flags & (FQ_IGNORE_WALLS | FQ_IGNORE_TERRAIN))) {
+ 
+       // check this node for ground collision
++      const bool f_miss = fvi_path_misses_cell(cur_node);
++#ifdef D3_CHECK
+       for (i = 0; i < 2; i++) {
++#else
++      for (i = f_miss ? 2 : 0; i < 2; i++) {
++#endif
+         vector face_normal;
+         vector *vertex_ptr_list[4];
+         vector vlist[3];
+@@ -4016,6 +4077,9 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+             goto ignore_hit;
+           }
+         }
++#endif
++#ifdef D3_CHECK
++        Fvi_check(!f_miss || !face_hit_type);
+ #endif
+         // If we hit the face...
+         if (face_hit_type) {
+diff --git a/sndlib/hlsoundlib.cpp b/sndlib/hlsoundlib.cpp
+index e3ebd50..4700b50 100644
+--- a/sndlib/hlsoundlib.cpp
++++ b/sndlib/hlsoundlib.cpp
+@@ -551,14 +551,26 @@ int hlsSystem::InitSoundLib(oeApplication *sos, char mixer_type, char quality, b
+   return status;
+ }
+ int hlsSystem::FreeSoundObject() {
+-  int i, end = SoundObjectsEnd();
+-  for (i = 0; i < end; i++)
+-    if (m_sound_objects[i].m_obj_type_flags == SIF_UNUSED)
+-      return i;
+-  if (i < MAX_SOUND_OBJECTS)
++  int i = m_first_free; // no entry below it is free
++  while (i < m_objects_end && m_sound_objects[i].m_obj_type_flags != SIF_UNUSED)
++    i++;
++#ifdef D3_CHECK
++  for (int j = 0; j < i; j++)
++    if (m_sound_objects[j].m_obj_type_flags == SIF_UNUSED)
++      LOG_ERROR.printf("D3_CHECK sound object: %d, wrong, first free is %d", i, j);
++#endif
++  m_first_free = i;
++  if (i == m_objects_end && i < MAX_SOUND_OBJECTS) {
+     m_sound_objects[i].m_hlsound_uid = -1;
++    m_objects_end = std::min(i + 64, MAX_SOUND_OBJECTS); // a page of the table
++  }
+   return i;
+ }
++void hlsSystem::SetUnused(int i) {
++  m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
++  m_sound_objects[i].m_hlsound_uid = -1;
++  m_first_free = std::min(m_first_free, i);
++}
+ // Kills the sound library
+ void hlsSystem::KillSoundLib(bool f_kill_sound_list) {
+   int i;
+@@ -567,8 +579,7 @@ void hlsSystem::KillSoundLib(bool f_kill_sound_list) {
+     // clean up stream system
+     AudioStream::Shutdown();
+     for (i = 0; i < SoundObjectsEnd(); i++) {
+-      m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
+-      m_sound_objects[i].m_hlsound_uid = -1;
++      SetUnused(i);
+     }
+     m_ll_sound_ptr->DestroySoundLib();
+     m_f_hls_system_init = 0;
+@@ -624,8 +635,7 @@ void hlsSystem::StopAllSounds() {
+   if (!m_f_hls_system_init)
+     return;
+   for (i = 0; i < SoundObjectsEnd(); i++) {
+-    m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
+-    m_sound_objects[i].m_hlsound_uid = -1;
++    SetUnused(i);
+   }
+   m_ll_sound_ptr->StopAllSounds();
+   BeginSoundFrame(false);
+@@ -1072,7 +1082,9 @@ int hlsSystem::Play3dSound(int sound_index, pos_state *cur_pos, object *cur_obj,
+   if (cur_pos->roomnum == -1)
+     return -1;
+   // initialize sound.
+-  Sound_system.CheckAndForceSoundDataAlloc(sound_index);
++  // The samples are needed only when the sound is mixed, and PlaySound2d and 3d load them then.  Here the length is.
++  if (Sounds[sound_index].sample_index < 0 || SoundFiles[Sounds[sound_index].sample_index].np_sample_length == 0)
++    Sound_system.CheckAndForceSoundDataAlloc(sound_index);
+   int sample_offset = offset * 22050.0f;
+   if (sample_offset >= SoundFiles[Sounds[sound_index].sample_index].np_sample_length)
+     return -1;
+@@ -1229,8 +1241,7 @@ int hlsSystem::Play2dSound(int sound_index, int priority, float volume, float pa
+                                   (Sounds[sound_index].flags & SPF_LOOPED));
+   // ASSERT(m_sound_objects[i].m_sound_uid != -1);
+   if (m_sound_objects[i].m_sound_uid == -1) {
+-    m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
+-    m_sound_objects[i].m_hlsound_uid = -1;
++    SetUnused(i);
+     LOG_WARNING.printf("Play2DSound: $%d Unplayed", i);
+     return -1;
+   }
+@@ -1274,8 +1285,7 @@ int hlsSystem::PlayStream(int unique_handle, void *data, int size, int stream_fo
+   m_sound_objects[i].m_sound_uid = m_ll_sound_ptr->PlayStream(&m_sound_objects[i].play_info);
+   // ASSERT(m_sound_objects[i].m_sound_uid != -1);
+   if (m_sound_objects[i].m_sound_uid == -1) {
+-    m_sound_objects[i].m_obj_type_flags = SIF_UNUSED;
+-    m_sound_objects[i].m_hlsound_uid = -1;
++    SetUnused(i);
+     LOG_WARNING << "LLSound full 1";
+     return -1;
+   }
+@@ -1316,8 +1326,7 @@ void hlsSystem::StopSound(int sound_obj_index, uint8_t f_stop_priority) {
+     m_ll_sound_ptr->StopSound(m_sound_objects[sound_obj_index].m_sound_uid, f_stop_priority);
+   }
+   if (f_stop_priority == SKT_STOP_IMMEDIATELY || m_sound_objects[sound_obj_index].m_sound_uid == -1) {
+-    m_sound_objects[sound_obj_index].m_obj_type_flags = SIF_UNUSED;
+-    m_sound_objects[sound_obj_index].m_hlsound_uid = -1;
++    SetUnused(sound_obj_index);
+   }
+ }
+ // Stops all sounds attached to an object
+diff --git a/sndlib/hlsoundlib.h b/sndlib/hlsoundlib.h
+index e31fe21..8c5100d 100644
+--- a/sndlib/hlsoundlib.h
++++ b/sndlib/hlsoundlib.h
+@@ -248,12 +248,10 @@ class hlsSystem {
+ 
+   PagedTable<sound_object, MAX_SOUND_OBJECTS, 64> m_sound_objects;
+   // Entries below this may be in use
+-  int SoundObjectsEnd() const {
+-    int n = 0;
+-    while (n < MAX_SOUND_OBJECTS && m_sound_objects.has(n))
+-      n += 64;
+-    return n < MAX_SOUND_OBJECTS ? n : MAX_SOUND_OBJECTS;
+-  }
++  int SoundObjectsEnd() const { return m_objects_end; }
++  int m_objects_end = 0;
++  int m_first_free = 0;
++  void SetUnused(int sound_obj_index);
+   int FreeSoundObject(); // first one not in use, MAX_SOUND_OBJECTS if there is none
+ 
+   float m_master_volume;
+diff --git a/sndlib/sdlsound.cpp b/sndlib/sdlsound.cpp
+index 238b309..e24325d 100644
+--- a/sndlib/sdlsound.cpp
++++ b/sndlib/sdlsound.cpp
+@@ -612,6 +612,7 @@ void lnxsound::ResumeSound(int sound_uid) {
+ 
+ // The sound store: samples are read when a sound is first played and dropped again, least recent use first, when all of
+ // them together pass the limit.  A sound that plays now stays.
++int Sound_store_pageins = 0;
+ int Sound_store_limit = 600000; // bytes, -1: no limit
+ static uint32_t Sound_last_use[MAX_SOUND_FILES], Sound_use_count;
+ 
+@@ -669,6 +670,7 @@ bool lnxsound::CheckAndForceSoundDataAlloc(int sound_index) {
+   if (!result)
+     return false;
+ 
++  Sound_store_pageins++;
+   SoundStoreTrim(sound_file_index);
+   LOG_DEBUG.printf("Sound %s loaded.", SoundFiles[sound_file_index].name);
+ 
+-- 
+2.98.0
+

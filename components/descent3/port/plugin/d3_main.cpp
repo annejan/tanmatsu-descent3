@@ -98,6 +98,8 @@ static inline uint32_t ticks() {
 static float ticks_per_us = 1000;
 static const char *const part_names[P_COUNT] = {"other",   "ai",    "objects", "music",  "mixer", "render",
                                                 "visible", "rooms", "terrain", "models", "hud",   "card"};
+uint32_t d3_ticks() { return ticks(); }
+float d3_ticks_per_us() { return ticks_per_us; }
 static int part_now;
 static uint32_t part_since;
 static uint64_t part_ticks[P_COUNT];
@@ -151,6 +153,7 @@ struct Sums {
 };
 static Sums total, ten_start, phase_start;
 static long game_frames;
+long d3_game_frame() { return game_frames; }
 static FILE *frames_file;
 static long frames_mark;
 static std::vector<uint32_t> frame_us; // since the last phase
@@ -251,7 +254,52 @@ void scout_exit() {
   d3_host_exit(0);
 }
 
+// ---- the stores ----
+// Textures, lightmaps, models and sounds are read from the card when they are used and dropped when their store is full.
+// While a level loads the stores have the sizes of the engine. At its first frame they get what the level leaves over.
+extern int Bitmap_store_limit, Lightmap_store_limit, Model_store_limit, Sound_store_limit;
+static bool share_due;
+void d3_share_memory(bool level_loads) {
+  extern int Sound_store_bytes();
+  extern void Sound_store_trim();
+  static const int start[4] = {Model_store_limit, Sound_store_limit, Lightmap_store_limit, Bitmap_store_limit};
+  static const bool fixed = getenv("D3_KEEP_FREE") && atoi(getenv("D3_KEEP_FREE")) < 0; // the sizes given are to stay
+  if (fixed)
+    return;
+  int size[4] = {start[0], start[1], start[2], start[3]};
+  if (level_loads) {
+    share_due = true;
+  } else {
+    share_due = false;
+    // free at all times, and what play itself takes on top of the level: 1.3 MB in level 8
+    static const int keep = (getenv("D3_KEEP_FREE") ? atoi(getenv("D3_KEEP_FREE")) : 4000) * 1000 + 1300000;
+    d3_host_memory_t m;
+    d3_host_memory(&m);
+    // After a load of a game the stores still hold the most of before
+    int extra = (int)m.psram_free - keep + Model_store_bytes + Lightmap_store_bytes + Bitmap_store_bytes +
+                Sound_store_bytes();
+    for (int s : start)
+      extra -= s;
+    // By the time that a MB saves: all models of a level are 2.7 MB, and few sounds come back above 2 MB.
+    const int most[4] = {2700000, 2000000, 5000000, 5000000};
+    for (int i = 0; i < 4 && extra > 0; i++) {
+      const int part = std::max(0, std::min(i == 2 ? extra / 2 : extra, most[i] - size[i]));
+      size[i] += part;
+      extra -= part;
+    }
+    say("stores: models %d kB, sounds %d kB, lightmaps %d kB, textures %d kB of %u kB free", size[0] / 1000,
+        size[1] / 1000, size[2] / 1000, size[3] / 1000, (unsigned)m.psram_free / 1000);
+  }
+  Model_store_limit = size[0], Sound_store_limit = size[1], Lightmap_store_limit = size[2], Bitmap_store_limit = size[3];
+  if (level_loads) { // the load itself takes the most memory of all
+    Sound_store_trim();
+    ModelStoreTrim();
+  }
+}
+
 void scout_game_frame(void (*frame)()) {
+  if (share_due)
+    d3_share_memory(false);
   static long limit = getenv("D3SCOUT_FRAMES") ? atol(getenv("D3SCOUT_FRAMES")) : -1;
   static int step = getenv("D3_STEP_MS") ? atoi(getenv("D3_STEP_MS")) : 16;
   if (scout_tour_hook)
