@@ -41,3 +41,12 @@ list(APPEND D3_INCLUDES ${D3_DEPS}/glm ${D3_DEPS}/inc)
 set(D3_DEFINES D3_BADGE=1 RELEASE=1 NDEBUG CHECKSUM=2273873070UL LOGGER MOCK_CLOCK POSIX PRIMARY_HOG="d3-linux.hog"
     _USE_OGL_ACTIVE_TEXTURES __LINUX__)
 set(D3_OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -ftrivial-auto-var-init=zero -Wno-multichar)
+
+# The files where a frame's time goes, in single precision: the ESP32-P4 has no double, and sqrt() in double took a
+# quarter of level 8. -O3 unrolls the loops over three coordinates. port/plugin/d3_float.h gives the C functions their float forms.
+file(GLOB D3_FLOAT_SOURCES ${D3_UP}/physics/*.cpp ${D3_UP}/Descent3/AI*.cpp)
+list(APPEND D3_FLOAT_SOURCES ${D3_UP}/vecmat/vector.cpp ${D3_UP}/fix/fix.cpp ${D3_UP}/model/polymodel.cpp
+    ${D3_UP}/Descent3/object.cpp ${D3_UP}/Descent3/viseffect.cpp ${D3_UP}/Descent3/collide.cpp
+    ${D3_UP}/Descent3/BOA.cpp ${D3_UP}/Descent3/WeaponFire.cpp ${D3_UP}/sndlib/hlsoundlib.cpp)
+set_source_files_properties(${D3_FLOAT_SOURCES} PROPERTIES COMPILE_FLAGS
+    "-O3 -fsingle-precision-constant -fno-math-errno -include ${D3_HERE}/port/plugin/d3_float.h")

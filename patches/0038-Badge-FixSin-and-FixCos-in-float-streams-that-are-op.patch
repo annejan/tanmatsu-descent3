@@ -1,0 +1,58 @@
+From 573423edf6ef5620cecd9bfd75d518fc39853491 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Sun, 27 Dec 2026 02:34:09 +0100
+Subject: [PATCH] Badge: FixSin and FixCos in float; streams that are open at
+ the end are listed
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ cfile/cfile.cpp | 10 ++++++++++
+ fix/fix.cpp     |  4 ++--
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
+index f008d4e..9218a45 100644
+--- a/cfile/cfile.cpp
++++ b/cfile/cfile.cpp
+@@ -725,6 +725,16 @@ got_file:;
+ // Parameters: cfp - the file pointer returned by cfopen()
+ uint32_t cfilelength(CFILE *cfp) { return cfp->size; }
+ 
++#ifdef D3_BADGE
++// At the end of the run: the files that are still open (streams that play)
++void d3_files_open_at_exit() {
++  for (auto &[cfp, to] : File_read_to)
++    for (std::shared_ptr<library> lib = Libraries; lib; lib = lib->next)
++      if (lib->handle == cfp->lib_handle)
++        d3_file_used(PATH_TO_CSTR(lib->name), cfp->name, to, cfp->size);
++}
++#endif
++
+ // Closes an open CFILE.
+ // Parameters:  cfile - the file pointer returned by cfopen()
+ void cfclose(CFILE *cfp) {
+diff --git a/fix/fix.cpp b/fix/fix.cpp
+index 7b9da01..be1991d 100644
+--- a/fix/fix.cpp
++++ b/fix/fix.cpp
+@@ -109,7 +109,7 @@ scalar FixSin(angle a) {
+ 
+   s0 = sincos_table[i];
+   s1 = sincos_table[i + 1];
+-  return (scalar)(s0 + ((s1 - s0) * (double)f / 256.0));
++  return (scalar)(s0 + ((s1 - s0) * (scalar)f / 256.0f));
+ }
+ 
+ // Returns the cosine of the given angle.  Linearly interpolates between two entries in a 256-entry table
+@@ -122,7 +122,7 @@ scalar FixCos(angle a) {
+ 
+   c0 = sincos_table[i + 64];
+   c1 = sincos_table[i + 64 + 1];
+-  return (scalar)(c0 + ((c1 - c0) * (double)f / 256.0));
++  return (scalar)(c0 + ((c1 - c0) * (scalar)f / 256.0f));
+ }
+ 
+ // Get rid of the "no return value" warnings in the next three functions
+-- 
+2.98.0
+

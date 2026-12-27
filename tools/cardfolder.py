@@ -38,6 +38,8 @@ for lst in sys.argv[2:]:
     for l in open(lst):
         read, length, lib, name = l.rstrip('\n').split(' ', 3)
         name = name.lower()
+        if name.endswith('.osf'):
+            read = length  # a stream has its header at the end of the file
         if not name.endswith('.so'):
             want[lib][name] = max(want[lib].get(name, 0), min(int(read), int(length)))
 total = 0

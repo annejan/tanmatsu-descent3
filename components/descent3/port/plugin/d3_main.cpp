@@ -240,7 +240,9 @@ void scout_phase(const char *name) {
   d3_part(P_OTHER);
 }
 
+void d3_files_open_at_exit(); // cfile.cpp
 void scout_exit() {
+  d3_files_open_at_exit();
   scout_phase("exit");
   if (frames_file)
     fclose(frames_file);

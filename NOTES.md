@@ -1,7 +1,7 @@
 # Notes: Descent 3 on the Tanmatsu
 
 State on 2026-12-26: two scouts on the PC (`SCOUT.md`), and a badge build of the engine without a picture, for
-levels 1 and 8. It compiles and links; it has not run on a badge.
+levels 1 and 8. It ran on the badge on 2026-12-27: results below.
 
 ## The engine test on the badge (branch `badge-null`)
 
@@ -12,8 +12,9 @@ profile that shows a way there.
   code and data, 7.46 MB in PSRAM with its .bss, in an area of 7.6 MB (`D3_PLUGIN_AREA_KB`). App and plugin belong
   together: copy both after every build.
 - `host/build.sh` makes the same engine as a 32-bit PC program, `build-host/d3host`. `host/run.sh <folder>` runs it on a
-  card folder. Its state hashes are equal to those of the scout build in all 868 frames of level 1 and 934 of level 8.
-- `tools/slot.sh` makes `work/slot`: `levels.tgz` (18.2 MB, 65 MB unpacked), `d3.plg`, four `d3run-*.txt`,
+  card folder. Its state hashes were equal to those of the scout build in all 868 frames of level 1 and 934 of
+  level 8, until the change to single precision, which rounds differently.
+- `tools/slot.sh` makes `work/slot`: `levels.tgz` (20.1 MB, 67 MB unpacked), `d3.plg`, four `d3run-*.txt`,
   `autotest.txt` (time limit in seconds), and `pc/` with the PC's frames. `-k` keeps `levels.tgz`.
 - `d3run.txt`: lines with a minus sign are game arguments, `NAME=value` goes to the environment, `$D` is the folder.
   `D3_STEP_MS` is the fixed game step; 0 takes the real clock. `D3_PROFILE=0-wait-60` profiles the tour.
@@ -35,6 +36,34 @@ Slot, with `B=/home/annejan/Projects/tanmatsu-homm2/badgelink/tools/badgelink.sh
 7. After the tests delete `/sd/descent3` and the app.
 
 A run after a crash only writes the crash record to `d3-log.txt` and goes back to the launcher. Start it once more.
+
+## Badge results, 2026-12-27, 02:05 to 02:31
+
+Tour of `tools/slot.sh` (429 frames in level 1, 557 in level 8, fixed step of 16 ms, null renderer, sound mixed but not
+played). Every figure is a time of the whole game frame on core 0, in ms.
+
+| Run | Build | Mean | Median | 90% under | Longest | Median without the card |
+|---|---|---|---|---|---|---|
+| Level 1 | ff11507 | 110.8 | 49.9 | 286.8 | 597 | 49.2 |
+| Level 8, profiler on | ff11507 | 178.9 | 165.7 | 248.1 | 456 | 158.9 |
+| Level 8, stack in internal RAM | ff11507 | 177.3 | 164.0 | 247.5 | 453 | 157.4 |
+| Level 1 | single precision | 71.4 | 30.9 | 150.5 | 468 | 29.7 |
+| Level 8, profiler on | single precision | 109.1 | 93.0 | 161.6 | 366 | 88.3 |
+
+- "Single precision" is `D3_FLOAT_SOURCES` in `engine.cmake`: -O3, `-fsingle-precision-constant`, float forms of sqrt() and
+  the others in the files of physics, AI, vectors, models, objects and sound sources, and FixSin()/FixCos() without
+  double.
+- Lowest free PSRAM: 13.37 MB in level 1, 7.81 MB in level 8 (7.49 MB while a profile was saved). Lowest free internal
+  RAM: 280 kB. Stack: 75 kB used.
+- The level 1 figures are too high: the card folder had two sound streams without their last bytes, and in 78 of 429
+  frames the game tried to open them again, for about 110 ms each. With the sound part of all frames and the card part of
+  those 78 taken out: mean 51.4, median 28.6, 90% under 114, longest 468. The three streams of level 8 failed too, once
+  each, so level 8 ran without decoding music and speech. `tools/cardfolder.py` is corrected (a stream's header is at its end); not run on
+  the badge since.
+- Load: 88 s for level 1 (57 s of it on the card) and about the same for level 8. Unpacking 65 MB: 27 s.
+- Profile of level 8 in single precision (last minute of the tour): 13% waits in the card driver, 14% in the chip's ROM
+  (most likely soft double: exp() in PhysicsApplyConstantForce() is still double, the names there are of another ROM
+  revision), fvi_room() 6%. Before: sqrt 16%, ROM 20%.
 
 ## Decisions for a port, if one starts
 
@@ -75,3 +104,8 @@ A run after a crash only writes the crash record to `d3-log.txt` and goes back t
 - A card folder for a speed test can be small: record how far each file in the libraries is read (`D3_FILES`), cut each after that byte, write zeros for sound samples and pack it. 194 to 203 MB opened by the two levels became 65 MB, 18.2 MB packed, with equal state hashes. Record a run that pages in everything the level names as well, or another route through the level finds cut files. Source: tools/cardfolder.py, tools/slot.sh. Badge: no. Belongs: storage-memory.md.
 - A 32-bit PC program from the badge's own source list, null renderer and settings file finds most errors before the first upload, and its state hashes prove that the badge edits changed nothing. Source: host/. Badge: no. Belongs: diagnostics.md.
 - Without `perf` a sampler is short: a perf event that signals every million user instructions, frame pointers, and `addr2line`. Descent 3's level 8 spends 65% in object movement (41% in ray tests), 21% in the picture's front end. Source: host/host_main.cpp, tools/hostprofile.py. Badge: no. Belongs: diagnostics.md.
+- Profile an engine before you judge it by its first badge run: `sqrt()` of a float in C++ is the C library's double when the file has not the `std::` overloads in the global namespace. Single precision and -O3 in 5% to 10% of the files took Descent 3's level 8 from 179 to 109 ms a frame (mean), in 20 lines of CMake and one header. Source: components/descent3/engine.cmake, port/plugin/d3_float.h; run/badge8p and run/badge8f. Badge: yes. Belongs: symptoms/6-slow.md.
+- The engine's stack in internal RAM instead of PSRAM gave 1% (178.9 against 177.3 ms, and the first run had the profiler on). It costs 100 kB: do not spend it for an engine whose data is in PSRAM. Source: NOTES.md, badge results. Badge: yes. Belongs: symptoms/6-slow.md.
+- A test folder with cut files can cost time that the real one does not: a stream that fails to open was tried again each frame, 110 ms each time. Grep the log of the PC run on that folder for warnings, not only for errors, and compare hashes AND warnings. Source: tools/cardfolder.py. Badge: yes. Belongs: diagnostics.md.
+- The rate of Descent 3 (float game code, collision, data in PSRAM) was 9.6 to 11.5 ms for a million PC instructions as built from upstream and 7.0 (level 8) with both sides in single precision and -O3. Source: tools/badgerate.py. Badge: yes. Belongs: choosing.md.
+- `addr2line -f` names the inlined function, so a profile of template code falls apart into one-line helpers. Sum by symbol from `nm` for the plugin and the app together. Source: tools/badgeprofile.py. Badge: yes. Belongs: diagnostics.md.
