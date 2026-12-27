@@ -214,7 +214,8 @@ four old ways, 10.7% rms error, worst 44%):
 |---|---|---|
 | Old, coloured light: badge / simulator | 55.4 / 56.0 | 62.3 / 56.5 |
 | New: list | 1.5 | 1.6 |
-| New: drawing | 32.0 (most 44.3) | 30.8 (most 38.4) |
+| New: drawing, as committed | 32.5 (most 45.1) | 31.2 (most 38.9) |
+| New: drawing, before two repairs of the look; the rows below compare with this one | 32.0 | 30.8 |
 | New at 320x192 | 22.7 | 22.2 |
 | New at 272x160 | 17.9 | 17.6 |
 | New without any lightmap | 32.7 | 31.0 |
@@ -224,6 +225,41 @@ So the cut-off for small faces and simple light far away are not worth their loo
 
 Checked on the PC: the state hashes of levels 1 and 8 (625 and 608 frames) are the same with no drawing, the old way and
 the new one in modes 5, 6 and 7; 20 pictures of each level drawn by two threads are equal, byte for byte, to those of one.
+
+Checked on the PC as well: the plan "20 frames, flight, save, 20 frames, load, change to level 1, flight" with stores of
+300 kB, so that textures go all the time: 541 equal state hashes with and without drawing, and no report of the address sanitizer
+(`host/build.sh asan`). With the cut files of the card folder the sanitizer reported one read of a byte in front of
+`Terrain_seg` in `hlsSystem::ComputePlayInfo()`: an object outside the world, an older fault of the engine, not repaired.
+
+Estimate for the badge (`tools/twocores.py`: the badge's engine time of each picture in slot 4 x 1.04, drawing scaled by the
+simulator x 1.2 for the shared PSRAM, no panel). Time from picture to picture, ms:
+
+| | Level 1 | Level 8 |
+|---|---|---|
+| Estimate | 42.9 (23.3 a second), 90% under 61.7 | 47.4 (21.1 a second), 90% under 58.6 |
+| With drawing 1.4 times slower and 3 ms for the panel | 48.3 (20.7) | 48.3 (20.7) |
+| Pixels in half the time | saves 8.2 | saves 0.3 |
+| Objects in half the time | 1.4 | 8.7 |
+| HUD in half the time | 1.5 | 2.8 |
+| Other in half the time | 0.9 | 2.7 |
+| Rooms / models / mixer / card in half the time | 1.4 / 1.0 / 0.6 / 0.8 | 1.7 / 1.9 / 1.4 / 1.0 |
+
+So level 8 waits for the engine on core 0 and no longer for pixels: a smaller picture gives it nothing. The estimate is just above
+the bar, and its error (11 to 20%) is larger than the margin. Only the badge can tell.
+
+### Plan of the slot, at most 12 minutes
+
+`tools/slot.sh -k` made `work/slot`. `/sd/descent3` still has the unpacked data of levels 1 and 8; the app is gone from the AppFS.
+
+1. Install the app, upload `d3.plg` (2.4 MB) and `autotest.txt`: about 1 minute.
+2. `d3run-8-both.txt` as `/sd/descent3/d3run.txt`: level 8 for the bar. About 2 minutes with the load. Fetch `frames.txt`, `d3-log.txt`.
+   Look first for "vector rows that differ from C: 0" and "Pictures of 400 x 240 on the panel: ESP_OK".
+3. `d3run-1-both.txt`: level 1 for the bar.
+4. `d3run-8-turns.txt`: one core and two in turns: the price of the drawing alone, against the simulator.
+5. If there is time, `d3run-1-small.txt`: 320x192 in level 1.
+6. Fetch one `pic00100.565`; delete the app, back to BadgeLink mode, release.
+
+Read with `PICS=100 python3 tools/drawsum.py frames.txt`. Sound is mixed but does not go to the speaker.
 
 ## Decisions for a port, if one starts
 
@@ -278,3 +314,9 @@ the new one in modes 5, 6 and 7; 20 pictures of each level drawn by two threads 
 - A drawing test before a renderer: the null renderer keeps the polygons of a frame and draws the same list in several ways, each timed, so one run gives the engine and the price of flat, textured and lit pixels. It took 400 lines, and the PC's pictures show whether it is honest. Source: port/plugin/d3_draw.cpp. Badge: not yet. Belongs: choosing.md.
 - Descent 3's real polygons at 400x240 cost 81 to 86 ns a tested pixel flat, 180 to 194 textured with perspective every 16 pixels, 270 to 305 with coloured light from a lightmap (bands in internal RAM, 32-bit depth, textures in PSRAM), and 20% more while the engine runs on the other core. A level draws 2 to 2.8 screens of pixels a frame. Source: port/plugin/d3_draw.cpp, tools/badgedraw.py. Badge: yes. Belongs: choosing.md.
 - State hashes prove equality only within one processor: the badge's run of a float game differed from the PC's in the first frame, while two badge runs were equal in all 934. Compare badge with badge. Source: work/slot4/badge. Badge: yes. Belongs: diagnostics.md.
+- An engine that sorts from far to near for a graphics chip draws each pixel 2 to 3 times in software. Keep the polygons of a picture in a list, draw the solid ones from last to first with a depth test, then the others in their order: hidden pixels cost a compare and no texel. Many "transparent" faces are not: scan the texture for holes once. Source: port/plugin/d3_raster.cpp, d3_null_gl.cpp has_holes(). Badge: not yet. Belongs: symptoms/6-slow.md.
+- Replay captured frames through the badge's compiler in an instruction simulator, and fit the cycles on code that was timed on the badge before. x86 instructions said the first version of the new renderer was 4 times cheaper; the simulator said 1.2 times, because the time was in setup for each 16 pixels. Then `addr2line` per source line showed what to change: 56 to 32 ms. Source: tools/rv/. Badge: not yet. Belongs: choosing.md, "An estimate from PC instructions is a floor".
+- Price a cheaper look in that simulator before you build it: no lightmaps gave 0 ms and no faces under 16 pixels gave 1 ms, 320x192 gave 9 ms. Source: NOTES.md, DEFS of tools/rv/all.sh. Badge: no. Belongs: symptoms/6-slow.md.
+- Light in unsigned 16-bit steps between corners must not reach zero: rounding goes a little below and that is the brightest value. A few dozen coloured pixels in dark places passed a PSNR check of 30 dB; a count of "far brighter than every neighbour in the old picture" found them, and so did a look at the sheet. Source: tools/specks.py. Badge: no. Belongs: symptoms (wrong colours).
+- Rounding down in each blended layer turns smoke yellow in RGB565, since blue loses most. Add a half before the cut. Source: d3_raster.cpp over_c(). Badge: no. Belongs: symptoms (wrong colours).
+- A renderer on the other core reads textures one picture longer than the engine thinks. One hook before pixels are freed, which ends the picture, is enough; test it with stores that are far too small under the address sanitizer. Source: patch 43. Badge: no. Belongs: symptoms/6-slow.md.
