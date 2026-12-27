@@ -66,7 +66,7 @@ played). Every figure is a time of the whole game frame on core 0, in ms.
   return address (`tools/romcallers.py`) about 8% of all time was memset(), called for local arrays because the build has
   `-ftrivial-auto-var-init=zero`, and 6.5% was soft double.
 
-## After that slot: work on the PC, 2026-12-27 (not measured on the badge yet)
+## After that slot: work on the PC, 2026-12-27 (measured in the slot of 03:31, see below)
 
 Mean PC instructions of a frame, in millions, for the tour of `tools/slot.sh`, view point new / not new:
 
@@ -130,7 +130,7 @@ light, coloured light) at 400x240 in bands in internal memory and times each; `D
 beside the engine and alone. The pictures of the PC run are the game (`D3_DRAW_PICS=30`). On a flight: level 8 522
 polygons and 1.95 pictures of pixels a frame, level 1 612 and 2.77.
 
-### Plan of the next slot, about 27 minutes
+### Plan of the slot of 03:31 to 03:56 (done as written)
 
 `S=/home/annejan/Projects/tanmatsu-descent3/work/slot`, folder `/sd/descent3`. Each run: upload the file as `d3run.txt`,
 start, wait for the launcher, fetch `frames.txt` and `d3-log.txt`.
@@ -147,6 +147,42 @@ start, wait for the launcher, fetch `frames.txt` and `d3-log.txt`.
 
 Read with `tools/badgerate.py <frames> $S/pc/frames-8.txt`, `tools/badgedraw.py <frames>`, and
 `tools/badgeprofile.py` and `tools/romcallers.py` with `work/slot4/application.elf` and `d3.plg.elf`.
+
+## Badge results, 2026-12-27, 03:31 to 03:56: the shortcuts, larger stores and drawing
+
+Five runs, all ended by themselves. Data in `work/slot4/badge`. Tour of level 8, whole frame, ms, null renderer:
+
+| Run | Mean | Median | 90% under | Longest | Median without the card |
+|---|---|---|---|---|---|
+| Last slot, profiler on | 109.1 | 93.0 | 161.6 | 366 | 88.3 |
+| Now, profiler on | 73.0 | 65.1 | 101.6 | 296 | |
+| Now | 72.6 | 64.7 | 101.0 | 292 | 64.0 |
+
+6.5 ms for a million PC instructions on the tour. Objects 47.9 ms (was 68), card 5.5 ms.
+
+Flight (`fly:500:60`), 400x240, ms a frame, mean:
+
+| | Level 8 | Level 1 |
+|---|---|---|
+| Polygons; screens of pixels tested | 523; 1.97 | 614; 2.77 |
+| Engine without drawing | 42.4 | 29.7 |
+| Hand-over and clipping | 1.6 | 1.9 |
+| Flat | 16.2 | 21.6 |
+| Textured | 36.8 | 47.9 |
+| Textured, one light | 54.5 | 67.9 |
+| Textured, coloured light | 57.7 | 71.7 |
+| Whole picture on one core, coloured light (sum) | 101.6 | 103.2 |
+| Whole picture, drawing on core 1 | 69.6 (measured) | about 87 (estimated) |
+
+- Beside the engine the drawing takes 367 ns a tested pixel, alone 305: the cores share the PSRAM. The level 1 figure
+  on two cores takes the larger of engine x 1.04 and the previous frame's drawing x 1.2, per frame. The same sum gives
+  70.4 for level 8.
+- Not in these figures: getting the picture to the panel, fog, specular light, sound output.
+- Lowest free PSRAM in play: level 8 4.32 MB, with the drawing test's buffers 4.09 (one core) and 2.90 (two cores);
+  while the level is left at exit 3.86, 3.54 and 2.35. Level 1 with drawing 10.05 and 9.32. The 4 MB target is missed at exit
+  and with a second list of polygons: a renderer needs its buffers counted in `d3_share_memory()`.
+- State hashes on the badge differ from the PC's from frame 0, and are equal between two badge runs (934 frames). The
+  cause is not looked into. Polygons a frame are within 0.4% on average.
 
 ## Decisions for a port, if one starts
 
@@ -199,3 +235,5 @@ Read with `tools/badgerate.py <frames> $S/pc/frames-8.txt`, `tools/badgedraw.py 
 - Give stores of paged data what the level leaves over at its first frame, and shrink them before a load of a level or a saved game, which is the peak. Rank the stores by time saved per MB: here models and sounds, not textures. Source: d3_share_memory(). Badge: no. Belongs: memory.
 - A sound that starts out of earshot was read from the card only to learn its length. Look at what a sound engine loads before it asks whether the sound is heard. Source: sndlib/hlsoundlib.cpp. Badge: no. Belongs: symptoms/6-slow.md.
 - A drawing test before a renderer: the null renderer keeps the polygons of a frame and draws the same list in several ways, each timed, so one run gives the engine and the price of flat, textured and lit pixels. It took 400 lines, and the PC's pictures show whether it is honest. Source: port/plugin/d3_draw.cpp. Badge: not yet. Belongs: choosing.md.
+- Descent 3's real polygons at 400x240 cost 81 to 86 ns a tested pixel flat, 180 to 194 textured with perspective every 16 pixels, 270 to 305 with coloured light from a lightmap (bands in internal RAM, 32-bit depth, textures in PSRAM), and 20% more while the engine runs on the other core. A level draws 2 to 2.8 screens of pixels a frame. Source: port/plugin/d3_draw.cpp, tools/badgedraw.py. Badge: yes. Belongs: choosing.md.
+- State hashes prove equality only within one processor: the badge's run of a float game differed from the PC's in the first frame, while two badge runs were equal in all 934. Compare badge with badge. Source: work/slot4/badge. Badge: yes. Belongs: diagnostics.md.
