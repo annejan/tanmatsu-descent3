@@ -1,0 +1,77 @@
+From f91170d1d575075262ee7c6b357b4fc79152613b Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Tue, 29 Dec 2026 00:09:04 +0100
+Subject: [PATCH] New game: each mission once
+
+The list went through each base folder, and a folder can be in the list of base folders twice: named by -additionaldir, and as the program's own. A folder that comes again now only moves to the end of the list, where it is searched first. The list of missions leaves out a file name that it has, because missions are opened by name.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/menu.cpp | 12 ++++++++++--
+ cfile/cfile.cpp   | 13 +++++++++++++
+ 2 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/Descent3/menu.cpp b/Descent3/menu.cpp
+index 4ed9aa4..1aa2cea 100644
+--- a/Descent3/menu.cpp
++++ b/Descent3/menu.cpp
+@@ -652,6 +652,7 @@
+  * $NoKeywords: $
+  */
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <cstring>
+ #include <filesystem>
+@@ -1070,6 +1071,13 @@ static inline int count_missions(const std::vector<std::filesystem::path> &missi
+   return c;
+ }
+ 
++// The missions are opened by their file name alone, so the same name in a second folder would be the same mission again.
++static bool mission_is_listed(const std::vector<std::filesystem::path> &filelist, const std::filesystem::path &name) {
++  return std::any_of(filelist.begin(), filelist.end(), [&name](const std::filesystem::path &listed) {
++    return stricmp(PATH_TO_CSTR(listed), PATH_TO_CSTR(name)) == 0;
++  });
++}
++
+ static inline int generate_mission_listbox(newuiListBox *lb, std::vector<std::filesystem::path> &filelist,
+                                            const std::vector<std::filesystem::path> &missions_directories) {
+   int c = 0;
+@@ -1077,8 +1085,8 @@ static inline int generate_mission_listbox(newuiListBox *lb, std::vector<std::fi
+     ddio_DoForeachFile(
+         missions_directory, std::regex(".*\\.mn3"), [&c, &lb, &filelist](const std::filesystem::path &path) {
+           tMissionInfo msninfo{};
+-          if (stricmp(PATH_TO_CSTR(path.filename()), "d3_2.mn3") == 0)
+-          return;
++          if (stricmp(PATH_TO_CSTR(path.filename()), "d3_2.mn3") == 0 || mission_is_listed(filelist, path.filename()))
++            return;
+         if (GetMissionInfo(path.filename(), &msninfo) && msninfo.name[0] && msninfo.single) {
+           filelist.push_back(path.filename());
+           lb->AddItem(msninfo.name);
+diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
+index 7ba4b10..815cd28 100644
+--- a/cfile/cfile.cpp
++++ b/cfile/cfile.cpp
+@@ -218,6 +218,19 @@ void cf_AddDefaultBaseDirectories() {
+  */
+ void cf_AddBaseDirectory(const std::filesystem::path &base_directory) {
+   if (std::filesystem::exists(base_directory) && std::filesystem::is_directory(base_directory)) {
++    // One that comes again only moves to the end, where it is searched first. The first one is the one that can be written.
++    const auto text = [](const std::filesystem::path &path) {
++      std::string s = path.lexically_normal().string();
++      while (s.size() > 1 && (s.back() == '/' || s.back() == '\\'))
++        s.pop_back();
++      return s;
++    };
++    for (size_t i = 1; i < Base_directories.size(); i++) {
++      if (text(Base_directories[i]) == text(base_directory)) {
++        Base_directories.erase(Base_directories.begin() + i);
++        break;
++      }
++    }
+     Base_directories.push_back(base_directory);
+   } else {
+     LOG_WARNING << "Ignoring nonexistent base directory: " << base_directory;
+-- 
+2.98.0
+
