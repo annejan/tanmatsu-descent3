@@ -11,7 +11,7 @@ Descent 3 (Outrage Entertainment, 1999) on the [Tanmatsu](https://tanmatsu.cloud
 
 Pictures of the same engine on a PC, at the badge's 400x240, each pixel drawn twice as wide and high, as on the panel.
 
-**Not released yet.** Measured on the badge with the builds of 27 and 28 December 2026, in flights by script:
+Measured on the badge with the builds of 27 and 28 December 2026, in flights by script:
 
 | Level | Pictures a second (average) | Lowest free memory |
 |---|---|---|
