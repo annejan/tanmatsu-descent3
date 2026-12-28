@@ -19,8 +19,9 @@ out = ['until Pilot To Use @100', 'wait 4000', 'tap 31', 'wait 1500', 'mark', 't
        'until view 1 @60', 'wait 1500']
 for i in range(steps):
     if i % 12 == 0:
-        # Into a window of the menu, wherever the walk is: up to the top, then down to one of the eight
-        out += [MENU, 'wait 200'] + [DOWN + ' 40'] * random.randrange(8) + [OK]
+        # Into a window of the menu, wherever the walk is: up to the top, then down to one of the first seven;
+        # the last, Abort game, ends in the main menu, and there Quit is near. The walk finds that one by itself now and then
+        out += [MENU, 'wait 200'] + [DOWN + ' 40'] * random.randrange(7) + [OK]
     else:
         out.append(random.choices([UP, DOWN, LEFT, RIGHT, OK, BACK, random.choice(others)], [2, 5, 2, 3, 5, 1, 1])[0])
     out.append(f'wait {random.choice([30, 100, 250])}')

@@ -203,6 +203,7 @@ const char *d3_host_dir(void) {
     call(111, (long)dir);
   return dir;
 }
+const char *d3_host_own_dir(void) { return d3_host_dir(); }
 void d3_host_sleep_ms(int) {}
 void d3_host_log(const char *line) { call(2, (long)line); }
 void d3_host_log_sync(void) {}
