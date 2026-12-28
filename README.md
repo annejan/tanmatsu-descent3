@@ -27,6 +27,8 @@ Measured on the badge with the builds of 27 and 28 December 2026, in flights by 
   and 10. A save of level 1 was also loaded in level 2.
 - A person flew the training mission and level 1 with the keyboard, a USB mouse and a USB gamepad, with sound and music.
   Saving and loading by hand worked too.
+- A person used the menus of 0.1.1 with the badge's keys alone and with a USB gamepad alone, also with the gamepad
+  plugged in at the main menu, and flew with the gamepad.
 - On a PC, a script flew every level of the campaign and the two secret ones with the same engine. On the badge, levels 2
   to 5 and 11 to 15 were **not** flown. A script ended levels 1 and 8 there and went on to the next one, but no level was
   played to its end by its goals on the badge yet, and nobody has played the campaign to its end.
