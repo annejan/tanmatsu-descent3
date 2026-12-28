@@ -470,6 +470,43 @@ that flies blind is shot down in 20 s, and `moreclang` for the level list. It is
 - One start had no files, because `badgelink.sh fs upload` takes the badge's path first and the uploads had failed. The app said what was
   missing and left by itself after 13 s.
 
+### The end of a level in memory, 2026-12-28, 13:25 to 14:00, on the PC
+
+**Patch 0053.** The TelCom (briefings, objectives, map) loads the pictures of the page that is shown and drops them with the page, and keeps no
+whole picture beside its own pieces. Over a running level it also empties the stores of textures and lightmaps; the next frame of the game sets
+their sizes again. The level itself is not freed earlier: nothing that the results or the briefing read has changed.
+
+Free memory by the PC's count, which was 1.1 MB lower than the badge at the one place where both are known (after level 1: PC 0.9, badge 2.0 MB).
+Each level was ended as its script does it (`level end` in the key script), then the results, every page, and the next level:
+
+| Moment | Before | With the patch |
+|---|---|---|
+| The briefing after level 1 | 0.9 MB | 6.3 MB |
+| after level 8 | 4.5 MB missing | 4.2 MB |
+| after level 10 | 3.1 MB missing | 6.0 MB |
+| Briefing by Shift+Tab in level 8, the lowest page | not measured | 2.5 MB |
+| the same in level 10 | 1.3 MB with the pages alone | not measured |
+| the same in level 13 | not measured | 2.1 MB, the least of all that was measured |
+
+Lowest at the results or the briefing after each level (MB): 1: 6.3, 2: 5.4, 3: 6.6, 4: 5.3, 5: 5.6, 6: 6.9, 7: 6.0, 8: 4.2, 9: 5.6, 10: 5.7, 11: 6.7, 12: 5.6,
+**13: 3.9**, 14: 7.0, 15: 4.5, 16: 7.9, 17: 6.5. The first load of level 8 goes down to 3.8. All were done before the stores were emptied too, except 8.
+
+Also run on the PC: the page back and forth, objectives, automap (levels 8 and 13), death and restart, save and load in levels 8 and 10. After level 15
+the game shows no film (there is none in the port) and comes back to the main menu. A save cannot be made at the results or in the TelCom.
+Levels 5 and 12 have no briefing, so nothing comes between the results and the load there.
+
+### Plan of the next slot: a large level ends on the badge
+
+Written before the run. The release files of the last commit, and the variant with `KEYS_TEST=1` and the keys of `tools/mkkeys.py 15 60 8`. The variant has one
+more difference now: at `level end` its engine sets the game state that a level's script sets after the last goal (`port/plugin/d3_main.cpp`).
+
+1. One run from the start to the power button with no crash and no "NEVER CAME", "LOST" or "TOO LONG".
+2. Level 8 by the level list; 60 s of flight at 18 pictures a second or more; the save has the end mark; the energy after the load is the saved one.
+3. Level 8 ends: results, the first page and eight steps further, then level 9 loads and flies 30 s.
+4. The lowest free PSRAM stays above 2 MB in all of this, and every page's pictures are there.
+5. No more than 4 gaps in the sound a minute in flight (3.2 were measured in level 1 at 13:08).
+6. The untouched release files come to the main menu in at most 95 s; the owner's files and the play build are as before.
+
 ## Release, begun on 2026-12-28
 
 `tools/getengine.sh` and `make release` make the three files of a release from a fresh clone; `.github/workflows/build.yml` does the same.
@@ -512,6 +549,12 @@ No release goes out before a person has saved, loaded and played a later level o
   without them.
 
 ## Lessons for the skill
+
+- **Test the end of a large level, not only its flight.** Screens between levels may load everything at once while the old level is still in
+  memory: in Descent 3 a briefing took 9 MB, and no flight, save or load by script had shown it. End each level by the state that its
+  script sets, and note the lowest free memory at each screen (measured on the PC; on the badge 2.0 MB free after the small level 1).
+- **A test script must not wait for a line of the engine's log if the log thins out repeats.** On the PC it came, on the badge not.
+  Wait for lines that the port writes itself, and from a mark set just before the key.
 
 - "No-go on memory" from a first scout is a question, not an answer, when the memory is tables and copies: Descent 3 went from 71 to 100 MB (levels 1 and 8, 32-bit, static data included) to 17 to 22 MB with the same game play in a scripted tour, in one day on the PC. Judge by what the memory is (sort the heap by call stack), not by its size. Source: SCOUT.md "Second scout", results/cuts.tsv. Badge: no. Belongs: choosing.md.
 - Untouched pages hide memory in an RSS figure: the first scout read 64 MB of anonymous RSS where the 32-bit heap plus .bss is 71 to 79 MB. A badge has no lazy pages. Count the heap and the static data, not RSS. Source: results/cuts.tsv, row base. Badge: no. Belongs: choosing.md.

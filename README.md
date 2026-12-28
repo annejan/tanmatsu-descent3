@@ -26,7 +26,8 @@ Pictures of the same engine on a PC, at the badge's 400x240, each pixel drawn tw
   and 10. A save of level 1 was also loaded in level 2.
 - A person flew the training mission and level 1 with the keyboard, a USB mouse and a USB gamepad, with sound and music.
 - On a PC, a script flew every level of the campaign and the two secret ones with the same engine. On the badge, levels 2
-  to 5, 9 and 11 to 15 were **not** flown, and nobody has played the campaign to its end.
+  to 5, 9 and 11 to 15 were **not** flown. On the badge no level was played to its end yet, and nobody has played the
+  campaign to its end.
 - Not in this version: multiplayer, the films, and the expansion Mercenary.
 
 ## Files of the game
