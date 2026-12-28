@@ -16,6 +16,7 @@ if(D3_PLAY) # the badge's own input and sound code, on play_shim.cpp
         ${managed}/badgeteam__badge-bsp ${managed}/badgeteam__hid-host/include)
     set_source_files_properties(play_shim.cpp ${play}/d3_input.c ${play}/d3_sound.c ${play}/d3_keys.c PROPERTIES
         INCLUDE_DIRECTORIES "${badge_inc}" COMPILE_FLAGS "-Wall")
+    set_source_files_properties(${D3_ROOT}/components/descent3/port/plugin/d3_main.cpp PROPERTIES COMPILE_DEFINITIONS D3_KEYS_TEST=1)
 endif()
 target_include_directories(d3host PRIVATE ${D3_INCLUDES})
 target_compile_definitions(d3host PRIVATE ${D3_DEFINES} _FILE_OFFSET_BITS=64)

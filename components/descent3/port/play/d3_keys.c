@@ -5,9 +5,11 @@
 // Its keys go into the BSP's queue as the badge's own do, so d3_input.c, the menus and the game cannot tell them apart.
 // Pilots and saves are in keytest/user, away from the player's. keytest/result.txt gets the outcome. One step a line:
 //   wait <ms>             until <text> [@<s>]     the engine's log has a new line with this text; else the test ends
+//   mark                  the next "until" looks at lines from here on
 //   key <hex> down|up     tap <hex> [<ms>]        PC set 1
 //   bar L|M|R [<ms>]      type <text>             power          the power button
 //   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
+//   level end             the level is won, as its script says it after the last goal
 //   file <path>           a line in result.txt: a file's size and whether a save's end mark is there
 //   pic <name>            the picture on the panel, to keytest/<name>.565
 // host/play_shim.cpp runs this same file on the PC.
@@ -53,6 +55,18 @@ void d3_keys_log(const char* line) {
     atomic_store(&lines_in, n + 1);
 }
 
+// Waits, and keeps the lowest free memory since the last note
+static size_t low = SIZE_MAX;
+static void   pause_ms(int ms) {
+    const int64_t end = d3_host_us() + ms * 1000ll;
+    do {
+        d3_host_memory_t m;
+        d3_host_memory(&m);
+        low = m.psram_free < low ? m.psram_free : low;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    } while (d3_host_us() < end);
+}
+
 static bool until(const char* text, int seconds) {
     const int64_t end = d3_host_us() + seconds * 1000000ll;
     while (d3_host_us() < end) {
@@ -65,7 +79,7 @@ static bool until(const char* text, int seconds) {
                 return true;
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+        pause_ms(1);
     }
     return false;
 }
@@ -92,9 +106,10 @@ static void note(const char* text) {
     const int64_t   now          = d3_host_us();
     d3_host_memory_t m;
     d3_host_memory(&m);
-    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %u, lowest %u; %s", text, now_pictures - pictures,
-        (double)(now - at) / 1e6, (now_pictures - pictures) * 1e6 / (double)(now - at + 1), (unsigned)m.psram_free,
-        (unsigned)m.psram_lowest, ship);
+    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %d kB, lowest here %d, of all %d; %s", text, now_pictures - pictures,
+        (double)(now - at) / 1e6, (now_pictures - pictures) * 1e6 / (double)(now - at + 1), (int)m.psram_free / 1024, (int)low / 1024,
+        (int)m.psram_lowest / 1024, ship);
+    low      = SIZE_MAX;
     pictures = now_pictures;
     at       = now;
 }
@@ -140,6 +155,10 @@ static void tap(unsigned code, int ms) {
     scancode(code, false);
     vTaskDelay(pdMS_TO_TICKS(150));
 }
+static atomic_bool level_end;
+bool d3_keys_level_ends(void) {  // asked by the engine at each frame (port/plugin/d3_main.cpp, only in this test's build)
+    return atomic_exchange(&level_end, false);
+}
 static void power(void) {
     bsp_input_event_t e = {.type = INPUT_EVENT_TYPE_ACTION};
     e.args_action.type  = BSP_INPUT_ACTION_TYPE_POWER_BUTTON;
@@ -154,7 +173,7 @@ static bool step(char* line) {
     unsigned          n;
     int               ms = 100;
     if (sscanf(line, "wait %d", &ms) == 1) {
-        vTaskDelay(pdMS_TO_TICKS(ms));
+        pause_ms(ms);
     } else if (strncmp(line, "until ", 6) == 0) {
         char* at = strstr(line, " @");
         ms       = at != NULL ? atoi(at + 2) : DEFAULT_WAIT_S;
@@ -188,6 +207,10 @@ static bool step(char* line) {
     } else if (sscanf(line, "pic %99s", a) == 1) {
         snprintf(path, sizeof(path), "%s/%s.565", folder, a);
         d3_keys_picture(path);
+    } else if (strcmp(line, "mark") == 0) {
+        lines_seen = atomic_load(&lines_in);
+    } else if (strcmp(line, "level end") == 0) {
+        atomic_store(&level_end, true);
     } else if (strcmp(line, "power") == 0) {
         power();
     } else {

@@ -340,8 +340,19 @@ void d3_share_memory(bool level_loads) {
   }
 }
 
+// The TelCom over a level takes 3 to 5 MB, more than a large level leaves. The next frame of the game sets the sizes again.
+void d3_stores_small() {
+  Bitmap_store_limit = Lightmap_store_limit = 100000;
+  for (int i = 0; i < 2; i++) // what the last frame used is kept for one more
+    bm_StoreFrame(), lm_StoreFrame();
+  share_due = true;
+}
+
 #ifdef D3_PLAY
 // Every quarter of a second: the ship's own speed (right, up, forward) and turn (pitch, heading, bank), and what it fires
+#ifdef D3_KEYS_TEST
+extern "C" bool d3_keys_level_ends(void);
+#endif
 static void say_ship() {
   static int64_t last;
   if (d3_host_us() - last < 250000 || !Player_object)
@@ -366,6 +377,10 @@ void scout_game_frame(void (*frame)()) {
     d3_share_memory(false);
   static long limit = getenv("D3SCOUT_FRAMES") ? atol(getenv("D3SCOUT_FRAMES")) : -1;
   static int step = getenv("D3_STEP_MS") ? atoi(getenv("D3_STEP_MS")) : 16;
+#ifdef D3_KEYS_TEST
+  if (d3_keys_level_ends())
+    SetGameState(GAMESTATE_LVLEND); // as the level's script does after its last goal
+#endif
 #ifdef D3_PLAY
   static const bool plan = getenv("D3SCOUT_PLAN"); // a flight by script, for a test
 #else

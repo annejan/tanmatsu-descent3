@@ -454,6 +454,22 @@ that flies blind is shot down in 20 s, and `moreclang` for the level list. It is
 7. The untouched release files: main menu in at most 95 s.
 8. Afterwards the owner's pilot and registry are byte for byte as before, and `com.annejan.descent3.play` has its old CRC.
 
+**Result, 13:03 to 13:19** (files in `work/slot-release`)
+
+- **The script stopped before level 8**, so points 1 and 4 failed. It waited for the engine's line `NEW rend_width=640`, and the log keeps the
+  first three lines from one place in the engine's code. The game was well and waited for a key at the "Mission Successful" screen.
+- **That screen had 2.0 MB of PSRAM free, with level 1 behind it.** This led to a fault in the release: the pictures of all pages of a
+  briefing were loaded at once, each twice (whole and in pieces), 9 MB in all, with the finished level still in memory. On the PC the same
+  screen after level 8 needed 4.5 MB more than there is, after level 10 3.1 MB more. Nobody had ended a large level on the badge. Patch 0053.
+- Level 1: 128 s of flight at 37.2, 27.6, 34.5 and 37.7 pictures a second (34 on average), lowest free PSRAM 5.8 MB. The save has 661,621 bytes and the
+  end mark, written in under 4 s; the load took 17 s; energy 88 before the save, 85 after more shots, 88 after the load.
+- Sound at volume 100: 8 gaps in the 2.5 minutes of level 1. The bar said 5 for both flights, so it failed. The run of 02:23 had 38 gaps in six minutes, 20 of
+  them in the start. The microphone had -39 to -47 dBFS in the flight and -59 to -60 with the app closed; nobody listened.
+- The power button ended the variant with code 0. The untouched files of c190843 were at the main menu after 86.8 s, with 16.2 MB free.
+- The owner's pilot and registry were the same bytes afterwards; `com.annejan.descent3.play` was back with crc32 0xb2cdb8b7.
+- One start had no files, because `badgelink.sh fs upload` takes the badge's path first and the uploads had failed. The app said what was
+  missing and left by itself after 13 s.
+
 ## Release, begun on 2026-12-28
 
 `tools/getengine.sh` and `make release` make the three files of a release from a fresh clone; `.github/workflows/build.yml` does the same.

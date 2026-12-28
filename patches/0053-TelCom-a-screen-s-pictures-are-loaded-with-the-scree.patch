@@ -1,0 +1,288 @@
+From dabf8069154412abd8de7c0fc531e2dbff759a80 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 13:42:14 +0100
+Subject: [PATCH] TelCom: a screen's pictures are loaded with the screen, and
+ none is kept beside its own pieces
+
+A briefing loaded the pictures of all its pages, each twice, before it showed the first page: about 9 MB, with the
+level that was just finished still in memory. After level 8 that was 4.5 MB more than the badge has.
+Over a running level, the TelCom also empties the stores of textures and lightmaps; they fill again from the card.
+---
+ Descent3/TelCom.cpp        |  10 ++++
+ Descent3/TelComEffects.cpp | 116 +++++++++++++++++++++++++------------
+ Descent3/TelComEffects.h   |   5 ++
+ 3 files changed, 94 insertions(+), 37 deletions(-)
+
+diff --git a/Descent3/TelCom.cpp b/Descent3/TelCom.cpp
+index bc07ba4..13b6f1f 100644
+--- a/Descent3/TelCom.cpp
++++ b/Descent3/TelCom.cpp
+@@ -781,6 +781,8 @@ bool TelComShow(int system, bool ingame, bool ShipSelect) {
+ // externed from GameLoop.cpp
+ extern bool Skip_render_game_frame;
+ 
++void d3_stores_small(); // the port: the level is not drawn now, its textures and lightmaps can go
++
+ bool TelComShow(bool ingame, bool ShipSelect) {
+   Skip_render_game_frame = true;
+   Telcom_called_from_game = ingame;
+@@ -801,6 +803,8 @@ bool TelComShow(bool ingame, bool ShipSelect) {
+     return false;
+   }
+ 
++  if (ingame)
++    d3_stores_small();
+   // The background is in memory only while the TelCom is open
+   if (!Telcom_bitmap.bm_array && !LoadTelcomBitmap(TELCOM_DISPLAY_OGF, &Telcom_bitmap))
+     Error("Unable to open %s in TelCom system.", TELCOM_DISPLAY_OGF);
+@@ -1560,6 +1564,10 @@ void TelcomRenderSetScreen(int screen) {
+     LOG_DEBUG.printf("Telcom Warning: Trying to set screen %d active when it isn't ready", screen);
+     return;
+   }
++  if (screen != TC_current_screen) {
++    EfxScreenBitmaps(TC_current_screen, false);
++    EfxScreenBitmaps(screen, true);
++  }
+   TC_current_screen = screen;
+ }
+ 
+@@ -3214,6 +3222,8 @@ void TelcomEndScreen(void) {
+   ASSERT(TCWorking_screen != -1);
+ 
+   Telcom_system.Screen_state[TCWorking_screen] = SS_READY;
++  if (TCWorking_screen == TC_current_screen) // made again while it is shown
++    EfxScreenBitmaps(TCWorking_screen, true);
+   TCWorking_screen = -1;
+ }
+ 
+diff --git a/Descent3/TelComEffects.cpp b/Descent3/TelComEffects.cpp
+index 62ba21b..3bf335c 100644
+--- a/Descent3/TelComEffects.cpp
++++ b/Descent3/TelComEffects.cpp
+@@ -163,6 +163,7 @@ void EfxInit(void) {
+     tce->prev = -1;
+     tce->next = -1;
+     tce->text_buffer = nullptr;
++    tce->bitmap_file = nullptr;
+     tce->tab_stop = false;
+     tce->has_focus = false;
+     for (int j = 0; j < MAX_EFFECT_EVENTS; j++)
+@@ -248,6 +249,69 @@ int EfxCreate(int type, int monitor, int screen, int id, bool is_tab_stop) {
+   return INVALID_EFFECT_HANDLE;
+ }
+ 
++// The pieces of a chunked bitmap are drawn; the whole picture beside them is not needed
++static void DropWhole(int *handle) {
++  if (*handle > BAD_BITMAP_HANDLE)
++    bm_FreeBitmap(*handle);
++  *handle = BAD_BITMAP_HANDLE;
++}
++
++static void FreeEffectBitmaps(tceffect *tce) {
++  if (tce->bmpinfo.bm_handle > BAD_BITMAP_HANDLE)
++    bm_FreeBitmap(tce->bmpinfo.bm_handle);
++  tce->bmpinfo.bm_handle = -1;
++
++  if (tce->bmpinfo.temp_bmhandle > BAD_BITMAP_HANDLE)
++    bm_FreeBitmap(tce->bmpinfo.temp_bmhandle);
++  tce->bmpinfo.temp_bmhandle = -1;
++
++  if (tce->bmpinfo.bitmaps) {
++    for (int i = 0; i < tce->bmpinfo.bm_count; i++) {
++      if (tce->bmpinfo.bitmaps[i] > BAD_BITMAP_HANDLE)
++        bm_FreeBitmap(tce->bmpinfo.bitmaps[i]);
++    }
++    mem_free(tce->bmpinfo.bitmaps);
++    tce->bmpinfo.bitmaps = nullptr;
++  }
++
++  if (tce->bmpinfo.chunk_bmp.pw != 0 || tce->bmpinfo.chunk_bmp.ph != 0) {
++    bm_DestroyChunkedBitmap(&tce->bmpinfo.chunk_bmp);
++    tce->bmpinfo.chunk_bmp.pw = tce->bmpinfo.chunk_bmp.ph = 0;
++  }
++}
++
++static bool CreateBmp(tceffect *tce, const char *filename) {
++  switch (tce->type) {
++  case EFX_BMP_STATIC:
++    return CreateBmpStatic(tce, filename);
++  case EFX_BMP_BLUR:
++    return CreateBmpBlur(tce, filename);
++  case EFX_BMP_SCANLINE:
++    return CreateBmpScanline(tce, filename);
++  case EFX_BMP_INVERT:
++    return CreateBmpInvert(tce, filename);
++  case EFX_BMP_STRETCH:
++    return CreateBmpStretch(tce, filename);
++  }
++  return false;
++}
++
++void EfxScreenBitmaps(int screen, bool load) {
++  for (int node = Screen_roots[screen]; node != -1; node = TCEffects[node].next) {
++    tceffect *tce = &TCEffects[node];
++    if (!tce->bitmap_file)
++      continue;
++    // The effect goes on where it was when its screen comes back
++    const float stage = tce->bmpinfo.stage;
++    FreeEffectBitmaps(tce);
++    if (load) {
++      CreateBmp(tce, tce->bitmap_file);
++      if (tce->age > 0)
++        tce->bmpinfo.stage = stage;
++    }
++  }
++}
++
+ // Frees up any memory allocated for effect, sets type to EFX_NONE
+ void EfxFreeEffect(tceffect *tce) {
+   ASSERT(tce);
+@@ -276,6 +340,10 @@ void EfxFreeEffect(tceffect *tce) {
+     mem_free(tce->text_buffer);
+     tce->text_buffer = nullptr;
+   }
++  if (tce->bitmap_file) {
++    mem_free(tce->bitmap_file);
++    tce->bitmap_file = nullptr;
++  }
+ 
+   if (tce->has_focus) {
+     // disable the tab stop
+@@ -297,8 +365,6 @@ void EfxFreeEffect(tceffect *tce) {
+     }
+   }
+ 
+-  int i;
+-
+   switch (tce->type) {
+   case EFX_TEXT_TYPE:
+     TelcomStopSound(TCSND_TYPING);
+@@ -311,27 +377,7 @@ void EfxFreeEffect(tceffect *tce) {
+   case EFX_BMP_SCANLINE:
+   case EFX_BMP_INVERT:
+   case EFX_BMP_STRETCH:
+-    if (tce->bmpinfo.bm_handle > BAD_BITMAP_HANDLE)
+-      bm_FreeBitmap(tce->bmpinfo.bm_handle);
+-    tce->bmpinfo.bm_handle = -1;
+-
+-    if (tce->bmpinfo.temp_bmhandle > BAD_BITMAP_HANDLE)
+-      bm_FreeBitmap(tce->bmpinfo.temp_bmhandle);
+-    tce->bmpinfo.temp_bmhandle = -1;
+-
+-    if (tce->bmpinfo.bitmaps) {
+-      for (i = 0; i < tce->bmpinfo.bm_count; i++) {
+-        if (tce->bmpinfo.bitmaps[i] > BAD_BITMAP_HANDLE)
+-          bm_FreeBitmap(tce->bmpinfo.bitmaps[i]);
+-      }
+-      mem_free(tce->bmpinfo.bitmaps);
+-      tce->bmpinfo.bitmaps = nullptr;
+-    }
+-
+-    if (tce->bmpinfo.chunk_bmp.pw != 0 || tce->bmpinfo.chunk_bmp.ph != 0) {
+-      bm_DestroyChunkedBitmap(&tce->bmpinfo.chunk_bmp);
+-      tce->bmpinfo.chunk_bmp.pw = tce->bmpinfo.chunk_bmp.ph = 0;
+-    }
++    FreeEffectBitmaps(tce);
+     break;
+   case EFX_BACKGROUND:
+     break;
+@@ -465,6 +511,7 @@ void EfxInit(tceffect *tce, bool tab_stop, bool gets_focus) {
+ 
+   tce->pos_x = tce->pos_y = 0;
+   tce->text_buffer = nullptr;
++  tce->bitmap_file = nullptr;
+   tce->age = 0;
+   tce->flags = 0;
+   tce->color = GR_GREEN;
+@@ -808,19 +855,8 @@ bool CreateBitmapEffect(TCBMPDESC* desc, int monitor, int screen, int id) {
+     tce->speed = 1;
+   tce->flags = desc->flags;
+ 
+-  switch (tce->type) {
+-  case EFX_BMP_STATIC:
+-    return CreateBmpStatic(tce, desc->filename);
+-  case EFX_BMP_BLUR:
+-    return CreateBmpBlur(tce, desc->filename);
+-  case EFX_BMP_SCANLINE:
+-    return CreateBmpScanline(tce, desc->filename);
+-  case EFX_BMP_INVERT:
+-    return CreateBmpInvert(tce, desc->filename);
+-  case EFX_BMP_STRETCH:
+-    return CreateBmpStretch(tce, desc->filename);
+-  }
+-  return false;
++  tce->bitmap_file = mem_strdup(desc->filename); // EfxScreenBitmaps() loads it
++  return tce->bitmap_file != nullptr;
+ }
+ 
+ bool CreateMovieEffect(TCMOVIEDESC* desc, int monitor, int screen, int id) {
+@@ -968,6 +1004,7 @@ int CreateButtonEffect(TCBUTTONDESC* desc, int monitor, int screen, int id) {
+     desc->w = bm_w(tce->buttoninfo.bm_handle, 0);
+     desc->h = bm_h(tce->buttoninfo.bm_handle, 0);
+     bm_CreateChunkedBitmap(tce->buttoninfo.bm_handle, &tce->buttoninfo.chunk_bmp);
++    DropWhole(&tce->buttoninfo.bm_handle);
+   }
+ 
+   tce->buttoninfo.chunkfocus_bmp.pw = tce->buttoninfo.chunkfocus_bmp.ph = 0;
+@@ -977,6 +1014,7 @@ int CreateButtonEffect(TCBUTTONDESC* desc, int monitor, int screen, int id) {
+     LOG_WARNING.printf("Unable to load bmp '%s'", desc->filename_focus);
+   } else {
+     bm_CreateChunkedBitmap(tce->buttoninfo.bmfocus_handle, &tce->buttoninfo.chunkfocus_bmp);
++    DropWhole(&tce->buttoninfo.bmfocus_handle);
+   }
+ 
+   // Load in flash/glow bitmap
+@@ -987,6 +1025,7 @@ int CreateButtonEffect(TCBUTTONDESC* desc, int monitor, int screen, int id) {
+       LOG_WARNING.printf("Unable to load bmp '%s'", desc->flash_filename);
+     } else {
+       bm_CreateChunkedBitmap(tce->buttoninfo.flash_handle, &tce->buttoninfo.flash_chunk);
++      DropWhole(&tce->buttoninfo.flash_handle);
+     }
+   } else {
+     tce->buttoninfo.flash_handle = -1;
+@@ -999,6 +1038,7 @@ int CreateButtonEffect(TCBUTTONDESC* desc, int monitor, int screen, int id) {
+       LOG_WARNING.printf("Unable to load bmp '%s'", desc->flash_filename_focus);
+     } else {
+       bm_CreateChunkedBitmap(tce->buttoninfo.flashfocus_handle, &tce->buttoninfo.flashfocus_chunk);
++      DropWhole(&tce->buttoninfo.flashfocus_handle);
+     }
+   } else {
+     tce->buttoninfo.flashfocus_handle = -1;
+@@ -1111,8 +1151,10 @@ bool CreateBmpStatic(tceffect *tce, const char *filename) {
+   if (tce->bmpinfo.bm_handle == -1) {
+     tce->bmpinfo.bm_handle = BAD_BITMAP_HANDLE;
+     LOG_WARNING.printf("Unable to load bmp '%s'", filename);
+-  } else
++  } else {
+     bm_CreateChunkedBitmap(tce->bmpinfo.bm_handle, &tce->bmpinfo.chunk_bmp);
++    DropWhole(&tce->bmpinfo.bm_handle);
++  }
+   return true;
+ }
+ 
+diff --git a/Descent3/TelComEffects.h b/Descent3/TelComEffects.h
+index ba38e44..d8caae4 100644
+--- a/Descent3/TelComEffects.h
++++ b/Descent3/TelComEffects.h
+@@ -255,6 +255,7 @@ struct tceffect {
+   int id; // user given ID of effect (should be unique)
+ 
+   char *text_buffer; // Pointer to allocated memory for text string
++  char *bitmap_file; // The file of a bitmap effect, loaded while its screen is shown
+ 
+   int flags; // flags for effect
+ 
+@@ -292,6 +293,10 @@ extern int Screen_roots[MAX_TELCOM_SCREENS];
+ // Initializes the effects
+ void EfxInit(void);
+ 
++// A new bitmap effect only notes its file, and this loads it when its screen is shown: a briefing makes all of its
++// screens before it shows the first one, with a picture of 640x480 in each.
++void EfxScreenBitmaps(int screen, bool load);
++
+ // Shutdown of effects
+ void EfxClose(void);
+ 
+-- 
+2.98.0
+
