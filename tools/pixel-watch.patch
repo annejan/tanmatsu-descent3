@@ -1,0 +1,131 @@
+diff --git a/components/descent3/port/plugin/d3_draw.cpp b/components/descent3/port/plugin/d3_draw.cpp
+index df42ddf..732a314 100644
+--- a/components/descent3/port/plugin/d3_draw.cpp
++++ b/components/descent3/port/plugin/d3_draw.cpp
+@@ -381,13 +381,110 @@ bool soft_start() {
+   return true;
+ }
+ 
++#ifdef __SANITIZE_ADDRESS__
++// The PC with the address sanitizer: all pixels of a list must be there, also those that no line of the picture reads
++extern "C" void *__asan_region_is_poisoned(void *from, size_t bytes);
++void all_there(const RList &l, const char *when) {
++  static int said;
++  if (static bool told = false; !told && l.polys > 100) { // that the check itself works
++    told = true;
++    char *gone = (char *)malloc(1000);
++    free(gone);
++    fprintf(stderr, "PIXEL CHECK on: %d polygons, freed memory %s\n", l.polys,
++            __asan_region_is_poisoned(gone, 1000) ? "is seen" : "IS NOT SEEN");
++  }
++  for (int i = 0; i < l.polys; i++) {
++    const RPoly &p = l.poly[i];
++    size_t texels = 0;
++    for (int k = 0; k < std::max(1, +p.levels); k++)
++      texels += (size_t)1 << std::max(0, p.us + p.vs - 2 * k);
++    const bool tex = p.tex && __asan_region_is_poisoned((void *)p.tex, texels * 2);
++    const bool lm = p.lm && __asan_region_is_poisoned((void *)p.lm, (size_t)2 << 2 * p.lw);
++    if ((tex || lm) && said++ < 50)
++      fprintf(stderr, "PIXELS GONE %s: frame %ld polygon %d of %d, %s %p\n", when, d3_game_frame(), i, l.polys,
++              tex ? "texture" : "lightmap", (const void *)(tex ? p.tex : p.lm));
++  }
++}
++#else
++void all_there(const RList &, const char *) {}
++#endif
++
++#ifdef D3_PIXEL_WATCH
++// PC only (tools/pixel-watch.patch): the pages of all pixels of the running list are read-only until it is drawn. A write
++// to such pixels goes to stderr with its call chain, once a page and picture.
++} // namespace
++#include <execinfo.h>
++#include <signal.h>
++#include <sys/mman.h>
++#include <algorithm>
++#include <vector>
++namespace {
++struct Range { uintptr_t from, to; bool lm; };
++std::vector<Range> watched;
++bool watching;
++long watch_picture, watch_polys;
++void watch_fault(int, siginfo_t *i, void *) {
++  const uintptr_t at = (uintptr_t)i->si_addr;
++  if (!watching)
++    signal(SIGSEGV, SIG_DFL);
++  mprotect((void *)(at & ~4095ul), 4096, PROT_READ | PROT_WRITE);
++  auto r = std::upper_bound(watched.begin(), watched.end(), at, [](uintptr_t a, const Range &r) { return a < r.from; });
++  if (r == watched.begin() || at >= (--r)->to)
++    return;
++  void *chain[12];
++  const int n = backtrace(chain, 12);
++  fprintf(stderr, "WRITE %ld %s", watch_picture, r->lm ? "lightmap" : "texture");
++  for (int k = 2; k < n; k++)
++    fprintf(stderr, " %p", chain[k]);
++  fprintf(stderr, "\n");
++}
++void watch(const RList &l) {
++  static bool set;
++  if (!set) {
++    void *c[2];
++    backtrace(c, 2);
++    struct sigaction a = {};
++    a.sa_sigaction = watch_fault;
++    a.sa_flags = SA_SIGINFO | SA_NODEFER;
++    sigaction(SIGSEGV, &a, nullptr);
++    set = true;
++  }
++  watched.clear();
++  watch_picture++;
++  for (int i = 0; i < l.polys; i++) {
++    const RPoly &p = l.poly[i];
++    size_t texels = 0;
++    for (int k = 0; k < std::max(1, +p.levels); k++)
++      texels += (size_t)1 << std::max(0, p.us + p.vs - 2 * k);
++    if (p.tex)
++      watched.push_back({(uintptr_t)p.tex, (uintptr_t)(p.tex + texels), false});
++    if (p.lm)
++      watched.push_back({(uintptr_t)p.lm, (uintptr_t)(p.lm + ((size_t)1 << 2 * p.lw)), true});
++  }
++  std::sort(watched.begin(), watched.end(), [](const Range &a, const Range &b) { return a.from < b.from; });
++  watched.erase(std::unique(watched.begin(), watched.end(), [](const Range &a, const Range &b) { return a.from == b.from; }), watched.end());
++  watching = true;
++  for (const Range &r : watched)
++    mprotect((void *)(r.from & ~4095ul), (r.to + 4095 & ~4095ul) - (r.from & ~4095ul), PROT_READ);
++}
++void unwatch() {
++  for (const Range &r : watched)
++    mprotect((void *)(r.from & ~4095ul), (r.to + 4095 & ~4095ul) - (r.from & ~4095ul), PROT_READ | PROT_WRITE);
++  watching = false;
++}
++#else
++void watch(const RList &) {}
++void unwatch() {}
++#endif
+ // Waits for the picture before, if there is one, and helps with it
+ int64_t soft_finish() {
+   if (!soft_running)
+     return 0;
++  all_there(soft[filling ^ 1], "while drawn");
+   soft_bands(0);
+   const int64_t c = d3_host_us();
+   d3_host_other_core_wait();
++  unwatch();
+   soft_running = false;
+   return d3_host_us() - c;
+ }
+@@ -474,6 +571,7 @@ void soft_flip() {
+   soft_us[0] = soft_us[1] = 0;
+   *soft_next = 0;
+   soft_job = &l;
++  all_there(l, "at the start");
+   const uint32_t t0 = d3_ticks();
+   if (alone) {
+     soft_bands(0);
+@@ -507,6 +605,7 @@ void soft_flip() {
+ #endif
+   (void)t0, (void)t1;
+   if (!alone) {
++    watch(l);
+     d3_host_other_core_start(soft_other, nullptr);
+     soft_running = true;
+     filling ^= 1;

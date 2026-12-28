@@ -124,6 +124,10 @@ static struct {
   void *arg;
 } other_work;
 static void *other_main(void *) {
+  // D3_OTHER_LATE_US: the other core begins later, so the engine is far in the next picture while this one is drawn
+  static const int late = getenv("D3_OTHER_LATE_US") ? atoi(getenv("D3_OTHER_LATE_US")) : 0;
+  if (late)
+    usleep(late);
   other_work.work(other_work.arg);
   return nullptr;
 }

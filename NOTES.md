@@ -672,6 +672,22 @@ picture of level 1 the top 70 lines are of another picture: the test writes the 
 
 Level 1 ran at 28.4 pictures a second with play9's walks on. The owner's own flight with play9 in level 1 gave 24.7 to 35.0 ms a picture in its log (29 to 40 a second).
 
+### Known: a lit face can show the light of the next picture, 2026-12-28, on the PC
+
+With both cores drawing, the second core draws picture N while the engine works on N + 1. The engine changes lightmaps in place, so a face of picture N can
+get the light of N + 1. It is left as it is: the pixels are wrong for one picture, by one step of the light, and nothing outside a buffer is read.
+
+- **The writes**, caught by making the pixels of the running list read-only (`tools/pixel-watch.patch`, PC only): `ClearDynamicLightmaps()` most of all, then
+  `BlendLightingEdges()`, `ApplyLightingToRooms()`, `ApplyLightingToObjects()`. In level 8 also a fire texture, `EvaluateFireProcedural()`. The read is always
+  the drawing of a face (`port/plugin/d3_raster.cpp`).
+- **How often:** 300 pictures of flight, every fourth compared with the drawing on one core. Level 9, with its turning lamps: 24 of 163 pictures differ, by 1 to 3547 of 96,000
+  pixels and at most 80 of 255 in a colour. Levels 1 and 8: none of 179 and 186. With the second core 8 ms late (`D3_OTHER_LATE_US`, the worst case) it is 25 in level 9 and none in the other two.
+- **Can it read memory that is gone? Not in any run.** The address-checked builds looked up every texture and lightmap of each list, when it was handed over and when it was done, with the
+  second core 3 to 8 ms late and mostly with stores of 100 to 300 kB: levels 1 to 5, 7 to 9, 12 and 14, saves and loads there, and the whole key script of the slot with its menus, results and
+  briefing. No fault. Each free waits for the second core first (`Bitmap_before_free`), and the sizes in the list are copies, so changed pixels cannot lead a read outside a buffer.
+- **One gap by reading, never reached:** `PageInVClip()` calls `bm_StoreFrame()`. While a picture is being collected that could free a texture which the unfinished list
+  already names. All 698 clips that ten levels paged in came before the first picture, with an empty list. If clips are ever read later, take that call out first.
+
 ## Release, begun on 2026-12-28
 
 `tools/getengine.sh` and `make release` make the three files of a release from a fresh clone; `.github/workflows/build.yml` does the same.
@@ -801,3 +817,5 @@ No release goes out before a person has saved, loaded and played a later level o
 - Only the core that serves the panel's interrupt matters: 12 heap walks by a task on core 1 made no refresh late, five of eight on core 0 made two late each. A heartbeat pinned to the other core can hide the fault that a report in the game's own task has. Source: port/play/d3_refresh.c, work/slot7. Badge: yes. Belongs: symptoms/5-picture.md.
 - Put the old behaviour behind a switch and count in one run: ten late refreshes with it, none after it, and a person at the panel who saw the same ones. Source: `walk on` in tools/mkkeys.py, work/slot7. Badge: yes. Belongs: diagnostics.md.
 - A test build can be slower than the release for a reason of its own. The key test polled the free memory with interrupts off, so its pictures a second cannot be given as the release's. Source: port/play/d3_keys.c, `pause_ms()`. Badge: level 8 went from 12.5 to 14.6 and level 9 from 17.4 to 19.3 pictures a second, with other repairs in the same build. Belongs: diagnostics.md.
+- To name the writes that race with a second reader, make the shared pages read-only while it reads and print the call chain in the SIGSEGV handler: it named five functions in a minute, where the thread checker had no 32-bit version. A system call that reads into such a page fails with EFAULT, and two of three runs hung after they had found enough. Source: tools/pixel-watch.patch. Badge: no. Belongs: diagnostics.md.
+- To find the worst case of a race between cores, start the second one late (`D3_OTHER_LATE_US`) under the address sanitizer. Source: host/host_main.cpp. Badge: no. Belongs: diagnostics.md.
