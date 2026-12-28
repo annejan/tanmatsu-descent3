@@ -31,6 +31,7 @@ static QueueHandle_t bsp_queue, key_queue;
 static TaskHandle_t  input_handle;
 static atomic_bool   hid_started, leaving, lost;
 static atomic_uint   keys_in, keys_out;
+static unsigned      raw[8], enters;  // all that the BSP sent, by type, before anything is left out; and Enter's presses
 
 static void send_key(uint16_t code, bool down) {
     const d3_key_t key = {.code = code, .down = down};
@@ -140,7 +141,23 @@ static atomic_bool pad_there;
 static atomic_uint pad_now, pad_seen;
 static atomic_int  pad_axis[4];
 
+#if defined(D3_KEYS_TEST) || !defined(ESP_PLATFORM)
+static atomic_int pad_test = -1;  // the test's script presses these buttons on a pad that nobody has to hold
+void d3_input_test_pad(int buttons) {
+    atomic_store(&pad_test, buttons);
+}
+#endif
+
 static void sample_pad(void) {
+#if defined(D3_KEYS_TEST) || !defined(ESP_PLATFORM)
+    const int test = atomic_load(&pad_test);
+    if (test >= 0) {
+        atomic_store(&pad_now, test);
+        atomic_fetch_or(&pad_seen, test);
+        atomic_store(&pad_there, true);
+        return;
+    }
+#endif
     if (!atomic_load(&hid_started)) {
         return;
     }
@@ -148,6 +165,10 @@ static void sample_pad(void) {
     badge_hid_get_state(&st);
     if (st.gamepad_seen != atomic_load(&pad_there)) {
         ESP_LOGI(TAG, "Gamepad %04X:%04X \"%s\" %s", st.vid, st.pid, st.product, st.gamepad_seen ? "is there" : "is gone");
+#ifdef D3_KEYS_TEST
+        // Each step of the USB host until the pad's first report, not the reports
+        esp_log_level_set("BADGE_HID_HOST", st.gamepad_seen ? ESP_LOG_WARN : ESP_LOG_INFO);
+#endif
     }
     if (!st.gamepad_seen) {
         atomic_store(&pad_there, false);
@@ -178,6 +199,11 @@ static void sample_pad(void) {
         const int v = (axis[i] - 128) * 258;
         atomic_store(&pad_axis[i], v < -32767 ? -32767 : v);
     }
+#ifdef D3_KEYS_TEST
+    if (b != atomic_load(&pad_now)) {
+        ESP_LOGI(TAG, "pad: buttons %04x", b);
+    }
+#endif
     atomic_store(&pad_now, b);
     atomic_fetch_or(&pad_seen, b);
     atomic_store(&pad_there, true);
@@ -229,6 +255,8 @@ static void input_task(void* arg) {
         bsp_input_event_t event;
         // The BSP's queue has 32 places and loses what does not fit: this empties it at once
         if (xQueueReceive(bsp_queue, &event, pdMS_TO_TICKS(10)) == pdTRUE) {
+            raw[(unsigned)event.type % 8]++;
+            enters += event.type == INPUT_EVENT_TYPE_SCANCODE && event.args_scancode.scancode == BSP_INPUT_SCANCODE_ENTER;
             if (event.type == INPUT_EVENT_TYPE_SCANCODE) {
                 on_scancode(event.args_scancode.scancode);
             } else if (event.type == INPUT_EVENT_TYPE_NAVIGATION) {
@@ -282,7 +310,9 @@ void d3_input_start(void) {
         ESP_LOGE(TAG, "No input queue");
         return;
     }
+#ifndef D3_KEYS_TEST
     esp_log_level_set("BADGE_HID_HOST", ESP_LOG_WARN);  // it logs every report
+#endif
     esp_log_level_set("BADGE_HID_DRIVER", ESP_LOG_ERROR);
     key_queue = xQueueCreate(128, sizeof(d3_key_t));
     // Above the game (5) and the drawing (4), as the BSP's own task that reads the keys (d3_app.c, raise_key_tasks())
@@ -305,5 +335,8 @@ void d3_input_stop(void) {
 }
 
 void d3_input_log(void) {
-    ESP_LOGI(TAG, "%u keys came in, the game took %u", atomic_load(&keys_in), atomic_load(&keys_out));
+    ESP_LOGI(TAG, "%u keys came in, the game took %u; from the BSP %u scancodes (Enter pressed %u times), %u navigation, %u text, %u other",
+             atomic_load(&keys_in), atomic_load(&keys_out), raw[INPUT_EVENT_TYPE_SCANCODE], enters, raw[INPUT_EVENT_TYPE_NAVIGATION],
+             raw[INPUT_EVENT_TYPE_KEYBOARD],
+             raw[INPUT_EVENT_TYPE_NONE] + raw[INPUT_EVENT_TYPE_ACTION] + raw[INPUT_EVENT_TYPE_LAST]);
 }

@@ -1,0 +1,147 @@
+From a24f75a83171de23e25cb9b71de0db93af597c61 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 18:08:47 +0100
+Subject: [PATCH 59/59] Pilots: a single one is taken at the start, and names
+ may be left empty
+
+With more than one pilot, the page begins at the last used one. Its name has a file of its own, because the settings are not written to disk. Esc takes the chosen pilot. Enter on an empty name gives a name, so a gamepad alone can add a pilot and save a game.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/gamesave.cpp |  5 ++--
+ Descent3/pilot.cpp    | 60 ++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 58 insertions(+), 7 deletions(-)
+
+diff --git a/Descent3/gamesave.cpp b/Descent3/gamesave.cpp
+index 6566adc..a453e9b 100644
+--- a/Descent3/gamesave.cpp
++++ b/Descent3/gamesave.cpp
+@@ -468,10 +468,9 @@ void SaveGameDialog() {
+     reenter_save:
+       if (DoEditDialog(TXT_DESCRIPTION, desc, sizeof(desc) - 1)) {
+         // perform check for duplicate names
+-        // do not allow for empty or space only descriptions
++        // Enter alone is enough: a gamepad has no letters
+         if (strlen(desc) == 0) {
+-          DoMessageBox("", TXT_SAVEGAMENAME, MSGBOX_OK);
+-          goto reenter_save;
++          snprintf(desc, sizeof(desc), "Level %d, slot %d", Current_mission.cur_level, slot + 1);
+         }
+         for (i = 0; i < N_SAVE_SLOTS; i++) {
+           hot = (newuiHotspot *)sheet->GetGadget(SAVE_HOTSPOT_ID + i);
+diff --git a/Descent3/pilot.cpp b/Descent3/pilot.cpp
+index 1c9f4f2..54f7102 100644
+--- a/Descent3/pilot.cpp
++++ b/Descent3/pilot.cpp
+@@ -901,6 +901,25 @@ void selectcb(newuiMenu *menu, int16_t id, void *data) {
+   }
+ }
+ 
++// The settings, where Default_pilot is kept, are not written to disk by this build. So the last pilot has its own file.
++static std::filesystem::path LastPilotFile() { return cf_GetWritableBaseDirectory() / "lastpilot.txt"; }
++
++static void ReadLastPilot() {
++  char name[_MAX_FNAME] = "";
++  if (FILE *fp = fopen(PATH_TO_CSTR(LastPilotFile()), "r")) {
++    if (fgets(name, sizeof(name), fp))
++      Default_pilot = name;
++    fclose(fp);
++  }
++}
++
++static void WriteLastPilot() {
++  if (FILE *fp = fopen(PATH_TO_CSTR(LastPilotFile()), "w")) {
++    fputs(Default_pilot.c_str(), fp);
++    fclose(fp);
++  }
++}
++
+ void PilotSelect() {
+   newuiMenu menu;
+   pilot_select_menu select{};
+@@ -917,6 +936,10 @@ void PilotSelect() {
+ 
+   int res = -1;
+   bool done = false;
++  const bool at_start = Current_pilot.get_filename().empty();
++
++  if (at_start)
++    ReadLastPilot();
+ 
+   if (cfexist(Default_pilot) != CFES_NOT_FOUND) {
+     // ok so the default pilot file is around, mark this as the current pilot
+@@ -926,6 +949,21 @@ void PilotSelect() {
+ 
+   std::string pfilename;
+ 
++  // At the start of the game a single pilot is taken without a question; PILOTS in the main menu comes here as well.
++  if (at_start) {
++    filelist = PltGetPilots();
++    if (filecount == 1) {
++      Current_pilot.set_filename(filelist[0]);
++      PltReadFile(&Current_pilot, true, true);
++      if (VerifyPilotData(&Current_pilot))
++        PltWriteFile(&Current_pilot);
++      LOG_INFO.printf("Pilot To Use: %s, the only one", filelist[0].c_str());
++      Default_pilot = Current_pilot.get_filename();
++      DoWaitMessage(false);
++      return;
++    }
++  }
++
+   // open menu
+   menu.Create();
+ 
+@@ -1009,7 +1047,11 @@ void PilotSelect() {
+           PltWriteFile(&Current_pilot);
+         }
+ 
+-        Default_pilot = Current_pilot.get_filename();
++        if (Default_pilot != Current_pilot.get_filename()) {
++          Default_pilot = Current_pilot.get_filename();
++          if (filecount > 1)
++            WriteLastPilot();
++        }
+ 
+         done = true;
+ 
+@@ -1021,6 +1063,8 @@ void PilotSelect() {
+ 
+     case UID_CANCEL: {
+       // Cancel out
++      if (filecount && (old_file.empty() || cfexist(old_file) == CFES_NOT_FOUND)) // the chosen one, as OK does
++        old_file = std::filesystem::u8path(filelist[select.pilot_list->GetCurrentIndex()]);
+       bool found_old = !old_file.empty();
+       bool display_error;
+ 
+@@ -1244,8 +1288,17 @@ bool PilotCreate(pilot *Pilot, bool forceselection) {
+         ptr++;
+ 
+       if (strlen(ptr) == 0) {
+-        DoMessageBox(TXT_PLTERROR, TXT_PLTERRORNAME, MSGBOX_OK, UICOL_WINDOW_TITLE, UICOL_TEXT_NORMAL);
+-        goto retry;
++        // Enter alone is enough: a gamepad has no letters
++        ptr = pname;
++        strcpy(pname, "Pilot");
++        for (int i = 2; i < 100; i++) {
++          strcpy(pfilename, pname);
++          PltMakeFNValid(pfilename);
++          strcat(pfilename, PLTEXTENSION);
++          if (cfexist(pfilename) == CFES_NOT_FOUND)
++            break;
++          snprintf(pname, sizeof(pname), "Pilot %d", i);
++        }
+       }
+ 
+       Pilot->set_name(ptr);
+@@ -1311,7 +1364,6 @@ bool PilotCreate(pilot *Pilot, bool forceselection) {
+       } break;
+       }
+     }
+-  retry:;
+   }
+ 
+   return to_ret;
+-- 
+2.98.0
+

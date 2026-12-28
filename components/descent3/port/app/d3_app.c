@@ -282,6 +282,7 @@ static void heartbeat_task(void* arg) {
         d3_input_log();
         d3_sound_log();
 #ifdef D3_KEYS_TEST
+        ESP_LOGI(TAG, "the task that reads the keys has priority %u", key_task != NULL ? (unsigned)uxTaskPriorityGet(key_task) : 0u);
         d3_refresh_log();
 #endif
 #else

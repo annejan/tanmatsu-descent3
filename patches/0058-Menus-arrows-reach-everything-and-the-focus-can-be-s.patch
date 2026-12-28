@@ -1,0 +1,344 @@
+From b5e733cc565b806e5183032d715439d15fe82f47 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 18:08:47 +0100
+Subject: [PATCH 58/59] Menus: arrows reach everything, and the focus can be
+ seen
+
+An arrow that a gadget has no use for goes to the nearest gadget in that direction. Before, arrows moved only within a group, and only Tab left it. Main menu, lists, sliders, edit boxes and control slots show that they have the focus. Enter on the second slot of a control changes that slot.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/CtlCfgElem.cpp |  7 +++--
+ Descent3/CtlCfgElem.h   |  3 ++
+ Descent3/mmItem.cpp     |  7 +++++
+ Descent3/newui_core.cpp | 16 +++++++---
+ Descent3/newui_core.h   |  6 ++++
+ ui/UIWindow.cpp         | 68 +++++++++++++++++++++++++++++++++++++++++
+ ui/ui.h                 |  6 ++++
+ 7 files changed, 105 insertions(+), 8 deletions(-)
+
+diff --git a/Descent3/CtlCfgElem.cpp b/Descent3/CtlCfgElem.cpp
+index d55fbe0..df514a8 100644
+--- a/Descent3/CtlCfgElem.cpp
++++ b/Descent3/CtlCfgElem.cpp
+@@ -617,7 +617,7 @@ void cfg_element::OnDraw() {
+       txt = cfg_binding_text(ctype[i], one_ctrlbind, one_binding);
+ 
+       // draw button
+-      if (CHECK_FLAG(m_flags, F_ELEM_HILITE) && m_curslot == i) {
++      if ((CHECK_FLAG(m_flags, F_ELEM_HILITE) || m_infocus) && m_curslot == i) {
+         m_btn_bmp_lit->draw(x, 0);
+       } else {
+         m_btn_bmp->draw(x, 0);
+@@ -650,9 +650,9 @@ void cfg_element::OnDraw() {
+ 
+ void cfg_element::OnKeyDown(int key) {
+   if (key == KEY_RIGHT && m_curslot < (N_CFGELEM_SLOTS - 1)) {
+-    m_curslot++;
++    m_slot = ++m_curslot; // Enter takes this one, as a click does
+   } else if (key == KEY_LEFT && m_curslot > 0) {
+-    m_curslot--;
++    m_slot = --m_curslot;
+   } else if (key == (KEY_CTRLED + KEY_C)) {
+     // clear binding.
+     tCfgDataParts cfgparts;
+@@ -748,6 +748,7 @@ void cfg_element::OnGainFocus() {
+   m_slot_alpha = 250;
+   m_blink_state = -25;
+   m_curslot = 0;
++  m_slot = 0;
+ }
+ 
+ void cfg_element::OnDestroy() {
+diff --git a/Descent3/CtlCfgElem.h b/Descent3/CtlCfgElem.h
+index 2e5f34c..657f198 100644
+--- a/Descent3/CtlCfgElem.h
++++ b/Descent3/CtlCfgElem.h
+@@ -107,6 +107,9 @@ public:
+ protected:
+   virtual void OnDraw();
+   virtual void OnKeyDown(int key);
++  virtual bool UsesArrow(int key) const {
++    return (key == KEY_LEFT && m_curslot > 0) || (key == KEY_RIGHT && m_curslot < N_CFGELEM_SLOTS - 1);
++  };
+   virtual void OnMouseBtnDown(int btn);
+   virtual void OnMouseBtnUp(int btn);
+   virtual void OnLostFocus();
+diff --git a/Descent3/mmItem.cpp b/Descent3/mmItem.cpp
+index da17da4..8aea6e7 100644
+--- a/Descent3/mmItem.cpp
++++ b/Descent3/mmItem.cpp
+@@ -241,6 +241,13 @@ void mmItem::OnDraw() {
+     int i;
+ 
+     ui_DrawSetFont(MMITEM_FONT);
++    if (m_infocus) {
++      // The text alone gets hardly brighter in front of the bright picture
++      ui_DrawSetAlpha(208);
++      ui_DrawRect(GR_BLACK, -8, -1, m_W + 8, m_H + 1);
++      ui_DrawSetAlpha(255);
++      ui_DrawBox(NEWUI_GADGETFONT_HICOLOR, -8, -1, m_W + 8, m_H + 1);
++    }
+     ui_DrawSetTextType(0);
+     ui_SetCharAlpha(255);
+     ui_DrawString(m_colors[0], 0, 0, m_text);
+diff --git a/Descent3/newui_core.cpp b/Descent3/newui_core.cpp
+index bb7c0a4..58c3918 100644
+--- a/Descent3/newui_core.cpp
++++ b/Descent3/newui_core.cpp
+@@ -471,6 +471,7 @@ protected:
+   virtual void OnDestroy();                 // behavior when gadget is being destroyed.
+   virtual void OnNotifySelect(UIGadget *g); // this function will handle when an arrow button was pressed
+   virtual void OnKeyDown(int btn);          // override: behavior when key pressed.
++  virtual bool UsesArrow(int key) const { return key == KEY_LEFT || key == KEY_RIGHT; };
+   virtual void OnKeyUp(int btn);            // override: behavior when key released.
+   virtual void OnAttachToWindow();          // when gadget is added to a window (AddGadget is called)
+   virtual void OnDetachFromWindow();        // when gadget is detached from window
+@@ -2266,14 +2267,14 @@ void newuiMenuOptionButton::OnMouseBtnUp(int btn) {
+ }
+ 
+ void newuiMenuOptionButton::OnKeyDown(int key) {
+-  if (key == KEY_DOWN || key == KEY_RIGHT) {
++  if (key == KEY_DOWN) {
+     if (m_next_btn) {
+       if (UIGadget::IsLocked()) {
+         UNLOCK_FOCUS(this);
+       }
+       m_Wnd->SetFocusOnGadget(m_next_btn, true);
+     }
+-  } else if (key == KEY_UP || key == KEY_LEFT) {
++  } else if (key == KEY_UP) {
+     if (m_prev_btn) {
+       if (UIGadget::IsLocked()) {
+         UNLOCK_FOCUS(this);
+@@ -2506,12 +2507,14 @@ void newuiSlider::OnFormat() {
+ 
+ void newuiSlider::OnLostFocus() {
+   if (m_title) {
++    m_title->set_color(NEWUI_MONITORFONT_COLOR);
+     m_title->set_flags(0);
+   }
+ }
+ 
+ void newuiSlider::OnGainFocus() {
+   if (m_title) {
++    m_title->set_color(NEWUI_GADGETFONT_HICOLOR);
+     m_title->set_flags(UISNAZZYTEXTF_BLINKING);
+   }
+ }
+@@ -3160,7 +3163,7 @@ void newuiListBox::OnDraw() {
+       ddgr_color bar_color;
+       //	item.set_font(GADGET9_NEWUI_FONT);
+       //	item.set_color(NEWUI_GADGETFONT_COLOR);
+-      bar_color = m_infocus ? GR_RGB(0, 64, 0) : GR_RGB(0, 32, 0);
++      bar_color = m_infocus ? GR_RGB(0, 112, 0) : GR_RGB(0, 32, 0);
+       ui_DrawRect(bar_color, m_boffs, y, m_W - m_boffs - m_up_btn.W(), y + item.height());
+     }
+ 
+@@ -3189,6 +3192,8 @@ void newuiListBox::OnDraw() {
+   m_NumVisibleItems = (i - m_Index);
+ 
+   ui_ResetTextClip();
++  if (m_infocus)
++    ui_DrawBox(NEWUI_GADGETFONT_HICOLOR, m_boffs - 2, m_boffs - 2, m_W - m_boffs + 2, m_H - m_boffs + 2);
+ }
+ 
+ //	behavior when key is pressed.
+@@ -3792,7 +3797,8 @@ void newuiComboBox::OnDraw() {
+ 
+   // use gamma 192 for non focus.
+   if (m_NumItems && m_Index < m_NumItems && m_Index >= 0) {
+-    UITextItem text(MONITOR9_NEWUI_FONT, m_ItemList[m_Index], NEWUI_MONITORFONT_COLOR);
++    UITextItem text(MONITOR9_NEWUI_FONT, m_ItemList[m_Index],
++                    m_infocus ? NEWUI_GADGETFONT_HICOLOR : NEWUI_MONITORFONT_COLOR);
+     text.draw(m_boffs + 8, 4);
+   }
+ 
+@@ -3925,7 +3931,7 @@ void newuiEditBox::OnDestroy() {
+ }
+ 
+ void newuiEditBox::OnDraw() {
+-  ui_DrawBox(GR_RGB(128, 128, 128), 0, 0, m_W, m_H);
++  ui_DrawBox(HasFocus() ? NEWUI_GADGETFONT_HICOLOR : GR_RGB(128, 128, 128), 0, 0, m_W, m_H);
+   if (m_title) {
+     if (HasFocus()) {
+       m_title->set_flags(UISNAZZYTEXTF_BLINKING);
+diff --git a/Descent3/newui_core.h b/Descent3/newui_core.h
+index f22b362..90922d1 100644
+--- a/Descent3/newui_core.h
++++ b/Descent3/newui_core.h
+@@ -433,6 +433,9 @@ protected:
+   virtual void OnGainFocus();               // override: behavior when gadget gains input focus.
+   virtual void OnDraw();                    // behavior when gadget is being drawn.
+   virtual void OnKeyDown(int key);          //	behavior when key is pressed.
++  virtual bool UsesArrow(int key) const {   // at an end of the list the arrow leaves it
++    return (key == KEY_UP && m_SelectedIndex > 0) || (key == KEY_DOWN && m_SelectedIndex < m_NumItems - 1);
++  };
+   virtual void OnKeyUp(int key);            // behavior when key is released.
+   virtual void OnMouseBtnDown(int btn);     // behavior when mouse button is pressed.
+   virtual void OnMouseBtnUp(int btn);       // behavior when mouse button is released.
+@@ -500,6 +503,9 @@ public:
+ protected:
+   virtual void OnDraw();                    // behavior when gadget is being drawn.
+   virtual void OnKeyDown(int key);          //	behavior when key is pressed.
++  virtual bool UsesArrow(int key) const {
++    return (key == KEY_UP && m_Index > 0) || (key == KEY_DOWN && m_Index < m_NumItems - 1);
++  };
+   virtual void OnNotifySelect(UIGadget *g); // this function will handle when an arrow button was pressed
+   virtual void OnSelect();                  // when a listbox item was double clicked (or entered)
+   virtual void OnDestroy();                 // called when destroyed.
+diff --git a/ui/UIWindow.cpp b/ui/UIWindow.cpp
+index f103e46..4c7ff6f 100644
+--- a/ui/UIWindow.cpp
++++ b/ui/UIWindow.cpp
+@@ -149,6 +149,9 @@
+  * $NoKeywords: $
+  */
+ 
++#include <algorithm>
++#include <cstdlib>
++
+ #include "UIlib.h"
+ #include "Macros.h"
+ #include "log.h"
+@@ -334,6 +337,8 @@ int UIWindow::Process() {
+   UI_output.gadget = nullptr;
+   UI_output.id = -1;
+ 
++  const UIGadget *before = m_GadgetCur;
++
+   // we can do focus processing if no one gadget has locked the keyboard, mouse focus.
+   if (!m_LockedGadget) {
+     UIGadget *test_gadget = nullptr;
+@@ -402,6 +407,9 @@ int UIWindow::Process() {
+   //	process input for current gadget in focus.
+   if (m_LockedGadget) {
+     m_LockedGadget->Process(true);
++  } else if (m_GadgetCur != before && (UI_input.key == KEY_UP || UI_input.key == KEY_DOWN || UI_input.key == KEY_LEFT ||
++                                       UI_input.key == KEY_RIGHT)) {
++    // the arrow that brought the focus here is used up
+   } else if (m_GadgetCur && !m_GadgetCur->IsDisabled()) {
+     // check what slave gadget a mouse event occurs inside m_GadgetCur
+     if (!no_process) {
+@@ -426,6 +434,29 @@ void UIWindow::OnKeyDown(int key) {
+   UIGadget *gadget, *start_gadget;
+   bool in_group;
+ 
++  // An arrow that the gadget has no use for goes to the next gadget in that direction, so all of a window can be
++  // reached without knowing the Tab key.
++  if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT) {
++    if (m_GadgetCur && !m_GadgetCur->IsDisabled()) {
++      if (m_GadgetCur->UsesArrow(key))
++        return;
++      gadget = GetGadgetInDirection(key);
++      if (!gadget && (key == KEY_UP || key == KEY_DOWN)) {
++        // At the end of a list with nothing under it: to the buttons beside it
++        gadget = GetGadgetInDirection(KEY_RIGHT);
++        if (!gadget)
++          gadget = GetGadgetInDirection(KEY_LEFT);
++        if (gadget && gadget->H() * 4 > m_GadgetCur->H())
++          gadget = nullptr;
++      }
++      if (gadget) {
++        m_GadgetCur->TrapKey(key); // or a key that is still down would count as a new one for the next gadget
++        SetFocusOnGadget(gadget);
++        return;
++      }
++    }
++  }
++
+   //	advance down gadget list.
+   if (key == KEY_TAB) {
+     if (!m_GadgetCur) {
+@@ -658,6 +689,33 @@ void UIWindow::UntrapKey(int key) {
+   }
+ }
+ 
++UIGadget *UIWindow::GetGadgetInDirection(int key) const {
++  const UIGadget *cur = m_GadgetCur;
++  UIGadget *best = nullptr;
++  int best_distance = 0;
++
++  for (UIGadget *g = m_GadgetHead; g != nullptr; g = g->m_Next) {
++    if (g == cur || g->IsDisabled() || CHECK_FLAG(g->GetFlags(), UIF_SLAVE))
++      continue;
++    // Free space between the two, along the arrow and across it
++    const int right = g->X() - (cur->X() + cur->W()), left = cur->X() - (g->X() + g->W());
++    const int down = g->Y() - (cur->Y() + cur->H()), up = cur->Y() - (g->Y() + g->H());
++    const bool horizontal = key == KEY_LEFT || key == KEY_RIGHT;
++    const int along = (key == KEY_LEFT) ? left : (key == KEY_RIGHT) ? right : (key == KEY_UP) ? up : down;
++    const int across = horizontal ? std::max(up, down) : std::max(left, right);
++    if (along < -4) // gadgets may overlap a little
++      continue;
++    // Among gadgets that are equally far, the one whose start is nearest
++    const int distance = (std::max(along, 0) + 4 * std::max(across, 0)) * 1024 +
++                         (horizontal ? abs(g->Y() - cur->Y()) : abs(g->X() - cur->X()));
++    if (!best || distance < best_distance) {
++      best = g;
++      best_distance = distance;
++    }
++  }
++  return best;
++}
++
+ void UIWindow::SetFocusOnGadget(UIGadget *gadget, bool key) {
+   if (m_GadgetCur) {
+     m_GadgetCur->LostFocus();
+@@ -666,6 +724,16 @@ void UIWindow::SetFocusOnGadget(UIGadget *gadget, bool key) {
+   if (m_GadgetCur) {
+     m_GadgetCur->GainFocus();
+     m_ResetCurGadget = false;
++    // Tab asks for this
++    m_CurGadgetInGroup = false;
++    for (UIGadget *g = m_GadgetHead; g != nullptr; g = g->m_Next) {
++      if (CHECK_FLAG(g->GetFlags(), UIF_GROUP_START))
++        m_CurGadgetInGroup = true;
++      if (g == gadget)
++        break;
++      if (CHECK_FLAG(g->GetFlags(), UIF_GROUP_END))
++        m_CurGadgetInGroup = false;
++    }
+   }
+ }
+ 
+diff --git a/ui/ui.h b/ui/ui.h
+index e57c3f8..15d0d96 100644
+--- a/ui/ui.h
++++ b/ui/ui.h
+@@ -267,6 +267,7 @@
+ #ifndef UI_H
+ #define UI_H
+ 
++#include "ddio.h"
+ #include <cstdint>
+ 
+ #include "grdefs.h"
+@@ -433,6 +434,7 @@ protected:
+   //	called by Process.
+ protected:
+   virtual void OnKeyDown(int key){};               // override: behavior when key is pressed.
++  virtual bool UsesArrow(int key) const { return false; }; // override: does this arrow key do something in here now?
+   virtual void OnKeyUp(int key){};                 // override: behavior when key is released.
+   virtual void OnMouseBtnDown(int btn){};          // override: behavior when mouse button is pressed.
+   virtual void OnMouseBtnUp(int btn){};            // override: behavior when mouse button is released.
+@@ -754,6 +756,9 @@ protected:
+   //	called by Process.
+ protected:
+   virtual void OnKeyDown(int key);      //	behavior when key is pressed.
++  virtual bool UsesArrow(int key) const {    // at an end of the text the arrow leaves it
++    return (key == KEY_LEFT && m_CurPos > 0) || (key == KEY_RIGHT && m_TextBuf[m_CurPos] != 0);
++  };
+   virtual void OnKeyUp(int key);        // behavior when key is released.
+   virtual void OnMouseBtnDown(int btn); // behavior when mouse button is pressed.
+   virtual void OnMouseBtnUp(int btn);   // behavior when mouse button is released.
+@@ -1027,6 +1032,7 @@ class UIWindow : public UIObject {
+   bool m_HoldHotkeys;
+   bool m_ResetCurGadget;   // next process will reset current gadget to 1st valid one.
+   bool m_CurGadgetInGroup; // is m_GadgetCur inside a group?
++  UIGadget *GetGadgetInDirection(int key) const; // the nearest one on the screen where the arrow key points
+   struct {
+     int key;
+     int id;
+-- 
+2.98.0
+

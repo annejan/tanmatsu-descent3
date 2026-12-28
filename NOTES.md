@@ -428,7 +428,8 @@ One script of six minutes at volume 0, no crash: level 8 save, load, flight, sav
 - Lowest free PSRAM of the whole run: 5.2 MB, at the second save in level 8.
 - Below the bar of 20 pictures a second in these short flights: level 8 with 19.5 (20.4 over 501 pictures in the slot before) and level 10
   with 14.2 (18.3 over 201 pictures before). A short flight right after a load has more reads from the card in it.
-- A start without a script: the main menu is there at 87 s. With one pilot on the card the game takes it by itself and shows no pilot menu.
+- A start without a script: the main menu is there at 87 s. (Corrected on 2026-12-28: this note said that the game takes a single pilot by
+  itself. In 0.1.0 it does not. The first picture is the PILOTS page, and Enter takes the pilot. From 0.1.1 on the note is true.)
 - The log of the run (`d3-log.txt`) has the phases; `D3SCOUT_LOG` has only the states and frames.
 - Not tested on the badge: saving through the menus by hand, the sound of this build, a power loss in a save.
 
@@ -717,6 +718,38 @@ No release goes out before a person has saved, loaded and played a later level o
   launcher from the app repository, the GOG edition, the repository on GitHub with one run of the workflow. The texts for the store are in
   `~/Projects/tanmatsu-descent3-store`.
 
+### Menus without a mouse, 2026-12-28, for 0.1.1 (PC only)
+
+The fault in 0.1.0, repeated on the PC with exactly one pilot and no mouse:
+
+- The first page is PILOTS, with a list of one line. Arrows moved only within that list, so nothing changed. No button was lit. Only Tab went
+  to the buttons, letters did nothing, and Esc said that a pilot must be created and selected. Enter did take the pilot.
+- In the main menu arrows and letters worked, but nothing showed where the focus was. The engine shows it by adding the text to the picture
+  twice, and the port's renderer has no adding mode.
+
+What changed (patches 58 and 59; the code for the mouse is as it was):
+
+- One pilot: it is taken, and the main menu is the first page. Two or more: the page, at the last used one, whose name is in
+  `user/lastpilot.txt`. The engine's own setting for that is never written to the card by this port, as all other settings of that kind.
+- An arrow that a list, slider or edit box has no use for goes to the nearest control in that direction. A held arrow repeats.
+- The focus can be seen in the main menu, lists, sliders, edit boxes and the control slots. Enter on the second slot of a control now changes
+  the second slot; before it was always the first.
+- Esc on the PILOTS page takes the chosen pilot. An empty name for a pilot or a saved game gets one, so a pad alone can do both.
+
+Walked by script, each picture looked at, with zero, one and two pilots: all pages of the options, both control pages, message boxes, new
+game, load, save, abort, quit. Keys alone reach every control. A pad alone does not reach: the save, load and options windows in flight
+(Alt+F2, Alt+F3, F2), Ctrl+C (clear a control) and the "?" help on the control pages, and names of one's own.
+
+`host/keys/one-pilot.txt` is the script for the badge: menu, pad, PILOTS, level 1, back, Quit. 69 s on the PC without the badge's start.
+
+Enter: the log of 0.1.0 with the fault has no Enter from the badge's keyboard. An older log of a session by hand has two, with the same task
+priority, so the key does arrive in menus. Whether one was lost is open. The input line in the log now counts the events of the badge's own
+driver by kind before any filter, and Enter apart.
+
+Pad: in an older log the same pad, in from the start, counted as "there" from its first report at 73 s and worked. So "no pad" in the log of
+0.1.0 fits a pad that nobody touched. The first report marks the pad as there and gives its buttons in the same step, so the first press counts:
+read in the code, not seen on the badge.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
@@ -819,3 +852,8 @@ No release goes out before a person has saved, loaded and played a later level o
 - A test build can be slower than the release for a reason of its own. The key test polled the free memory with interrupts off, so its pictures a second cannot be given as the release's. Source: port/play/d3_keys.c, `pause_ms()`. Badge: level 8 went from 12.5 to 14.6 and level 9 from 17.4 to 19.3 pictures a second, with other repairs in the same build. Belongs: diagnostics.md.
 - To name the writes that race with a second reader, make the shared pages read-only while it reads and print the call chain in the SIGSEGV handler: it named five functions in a minute, where the thread checker had no 32-bit version. A system call that reads into such a page fails with EFAULT, and two of three runs hung after they had found enough. Source: tools/pixel-watch.patch. Badge: no. Belongs: diagnostics.md.
 - To find the worst case of a race between cores, start the second one late (`D3_OTHER_LATE_US`) under the address sanitizer. Source: host/host_main.cpp. Badge: no. Belongs: diagnostics.md.
+- Test every menu with keys alone and with a pad alone, from an empty card folder and from one with exactly one profile. A list of one line swallows the arrows, and a game made for a mouse can look dead although it works. Take a picture after each key: "the key arrived" in a log does not show that a person can see it. Source: patches/0058, 0059. Badge: the fault yes, the repair no. Belongs: SKILL.md, play test.
+- A menu that shows its focus by additive drawing shows nothing in a renderer without that mode. Look for each blend mode that the menus use. Source: Descent3/mmItem.cpp. Badge: yes. Belongs: symptoms (menus).
+- A pad has no letters: every name box needs a default when it is left empty. Source: patches/0059. Badge: no. Belongs: SKILL.md, play test.
+- Log the input driver's events by kind before any filter. A log that says "0 keys taken" cannot tell a key that was lost from one that was not pressed. Source: port/play/d3_input.c. Badge: no. Belongs: diagnostics.md.
+- Settings that an engine writes when it exits may never reach the card when the app leaves by another way. Check by a second start which choices it still knows. Source: Descent3/init.cpp SaveGameSettings(). Badge: no. Belongs: symptoms.

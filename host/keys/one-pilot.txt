@@ -1,0 +1,74 @@
+# For keytest/keys.txt, with exactly one pilot in keytest/user: the main menu by keys and by pad, into level 1, back and out by Quit.
+until the only one @150
+until Playing MenuMain @20
+wait 4000
+note main menu
+pic 1-main
+tap e050
+wait 500
+tap e050
+wait 500
+pic 2-down-down
+tap e048
+wait 500
+tap e048
+wait 500
+# the pad: down, down, down, A, down, B
+pad 2000
+wait 500
+pad 2000
+wait 500
+pad 2000
+wait 500
+pic 3-pad-options
+pad 1
+wait 2000
+pic 4-pad-in-options
+pad 2000
+wait 500
+pad 2
+wait 1500
+pad off
+# PILOTS by its letter: right, down, and Esc
+tap 19
+wait 2000
+pic 5-pilots
+tap e04d
+wait 500
+tap e050
+wait 500
+pic 6-pilots-right-down
+tap 1
+wait 1500
+# NEW GAME, the campaign
+tap 31
+wait 2000
+pic 7-new-game
+mark
+tap 1c
+wait 5000
+leave 1 stores: models @90
+until view 1 @60
+wait 2000
+note in level 1
+key 11 down
+wait 2000
+key 11 up
+bar L 1000
+wait 1000
+pic 8-flight
+tap 1
+wait 2000
+pic 9-abort
+mark
+tap 1c
+until Music system on @60
+wait 3000
+note back in the main menu
+pic a-back
+# QUIT by the letter, and Enter for Yes
+tap 10
+wait 1500
+pic b-quit
+note leaving
+tap 1c

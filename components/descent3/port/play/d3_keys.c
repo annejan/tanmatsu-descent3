@@ -10,6 +10,7 @@
 //                         briefing that may have closed by itself
 //   key <hex> down|up     tap <hex> [<ms>]        PC set 1
 //   bar L|M|R [<ms>]      type <text>             power          the power button
+//   pad <hex> [<ms>]      taps these buttons of a pad (1 << D3_PAD_*); "pad off": the real one again
 //   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
 //   walk on|off           asks for the largest free block at every heartbeat and report, as play9 did
 //   level end             the level is won, as its script says it after the last goal
@@ -209,6 +210,13 @@ static bool step(char* line) {
         bar(b[0], true);
         vTaskDelay(pdMS_TO_TICKS(ms));
         bar(b[0], false);
+        vTaskDelay(pdMS_TO_TICKS(150));
+    } else if (strcmp(line, "pad off") == 0) {
+        d3_input_test_pad(-1);
+    } else if (sscanf(line, "pad %x %d", &n, &ms) >= 1) {
+        d3_input_test_pad((int)n);
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        d3_input_test_pad(0);
         vTaskDelay(pdMS_TO_TICKS(150));
     } else if (strncmp(line, "type ", 5) == 0) {
         for (const char* c = line + 5; *c; c++) {
