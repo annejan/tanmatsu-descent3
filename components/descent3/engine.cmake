@@ -5,10 +5,10 @@
 # PC program with the same code (host/CMakeLists.txt).
 get_filename_component(D3_HERE ${CMAKE_CURRENT_LIST_DIR} ABSOLUTE)
 get_filename_component(D3_TOP ${D3_HERE}/../.. ABSOLUTE)
-set(D3_UP ${D3_TOP}/upstream)       # Descent 3 with patches/ applied (tools/upstream.sh)
+set(D3_UP ${D3_TOP}/upstream)       # Descent 3 with patches/ applied (tools/getengine.sh)
 set(D3_DEPS ${D3_TOP}/build-deps)
 if(NOT EXISTS ${D3_UP}/Descent3/GameLoop.cpp)
-    message(FATAL_ERROR "upstream/ is missing: see NOTES.md, Badge build")
+    message(FATAL_ERROR "upstream/ is missing: run tools/getengine.sh")
 endif()
 
 file(GLOB D3_SOURCES CONFIGURE_DEPENDS
@@ -29,8 +29,8 @@ foreach(f ddebug/debug ddebug/error ddebug/lnxdebug ddebug/lnxmono ddio/ddio ddi
 endforeach()
 list(APPEND D3_SOURCES ${D3_UP}/third_party/libacm/decode.c)
 
-# log.h of port/plugin must come before logger/. build32 has the headers that upstream's CMake writes.
-set(D3_INCLUDES ${D3_HERE}/port/plugin ${D3_HERE}/port ${D3_UP} ${D3_TOP}/build32/lib ${D3_TOP}/build32/cfile)
+# log.h of port/plugin must come before logger/. generated/ has the headers that upstream's CMake writes.
+set(D3_INCLUDES ${D3_HERE}/port/plugin ${D3_HERE}/port ${D3_UP} ${D3_HERE}/port/generated)
 foreach(d cfile ddebug fix lib linux Descent3 ddio misc sndlib AudioEncode stream_audio bitmap grtext module
         rtperformance model ui physics 2dlib libmve third_party/libacm libacm music unzip netcon/inetfile third_party/stb
         renderer manage vecmat md5 scripts)

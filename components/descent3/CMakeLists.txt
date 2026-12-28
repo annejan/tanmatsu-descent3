@@ -50,9 +50,7 @@ include(${HERE}/engine.cmake)
 idf_build_get_property(python PYTHON)
 
 # SDL's headers only: port/plugin/d3_stubs.cpp has the few functions that are called.
-find_path(SDL3_HEADERS SDL3/SDL.h PATHS /usr/include NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-set(SDL_INC ${CMAKE_CURRENT_BINARY_DIR}/sdl3)
-file(COPY ${SDL3_HEADERS}/SDL3 DESTINATION ${SDL_INC})
+set(SDL_INC ${D3_DEPS}/SDL/include)
 
 add_library(d3_engine STATIC EXCLUDE_FROM_ALL ${D3_SOURCES})
 # tools/rvstub: headers of sockets and terminals that the compiler has not; nothing of them is called.
