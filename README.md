@@ -90,6 +90,7 @@ All of them can be changed in the game's menu (F2).
 | Automap, rear view, headlight, countermeasure | Tab, R, H, B | Select | |
 | Menu | Esc | Start | |
 | Save, load | Alt+F2, Alt+F3 | | |
+| In menus: move, choose, back | arrows, Enter, Esc | d-pad or left stick, A, B | move, left, - |
 | Volume; frame rate; back to the launcher | volume keys; F6 (purple diamond); power button | | |
 
 Saving writes the new game beside the old one first, so a save that is cut off does not take the older one with it.
