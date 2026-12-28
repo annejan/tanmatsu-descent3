@@ -14,6 +14,12 @@ void d3_input_log(void);  // for the heartbeat
 void d3_sound_start(void);
 void d3_sound_stop(void);
 void d3_sound_log(void);
+// d3_keys.c: a test that plays keys from a file, in no release
+void     d3_keys_prepare(void);  // before the engine starts
+void     d3_keys_start(void);
+void     d3_keys_log(const char* line);      // a line of the engine's log
+unsigned d3_keys_pictures(void);             // so many are on the panel since the start
+void     d3_keys_picture(const char* path);  // the last one, to a file
 #ifdef __cplusplus
 }
 #endif

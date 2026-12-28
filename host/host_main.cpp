@@ -37,7 +37,8 @@ int64_t d3_host_us(void) {
 }
 void d3_host_sleep_ms(int ms) { usleep(ms * 1000); }
 #ifdef D3_PLAY
-void d3_host_log(const char *line) { shim_log_line(line); }
+void d3_keys_log(const char *line);
+void d3_host_log(const char *line) { shim_log_line(line), d3_keys_log(line); }
 #else
 void d3_host_log(const char *line) { printf("%9.3f %s\n", d3_host_us() / 1e6, line); }
 #endif
@@ -135,7 +136,9 @@ bool d3_host_panel(uint16_t **buffers, int n, int w, int h, bool) {
       return false;
   return true;
 }
-void d3_host_show(const uint16_t *p) { shown = p; }
+static unsigned pictures;
+void d3_host_show(const uint16_t *p) { shown = p, pictures++; }
+unsigned d3_keys_pictures(void) { return pictures; }
 bool d3_host_picture_busy(const uint16_t *) {
   return false;
 }
@@ -187,7 +190,11 @@ extern "C" void d3_host_show_sized(const uint16_t *p, int w, int h) { // the pan
   static std::vector<uint16_t> copy[2];
   static int now;
   copy[now ^= 1].assign(p, p + w * h);
-  panel_w = w, panel_h = h, shown = copy[now].data();
+  panel_w = w, panel_h = h, shown = copy[now].data(), pictures++;
+}
+extern "C" void d3_keys_picture(const char *path) {
+  if (const uint16_t *p = shown)
+    save_picture(p, panel_w, panel_h, path);
 }
 void shim_show_picture(const char *name) {
   char path[300];

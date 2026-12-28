@@ -36,7 +36,9 @@ VARIANT_SDKCONFIG := ;sdkconfigs/play
 APP_TITLE := Descent 3
 # TEST_VOLUME=0: the release for a test at night, with that volume in percent and nothing else changed
 TEST_VOLUME ?=
-PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7616 -DD3_TEST_VOLUME=$(TEST_VOLUME)
+# KEYS_TEST=1: the release with a player of keys from a file in the app (port/play/d3_keys.c); the engine is the same
+KEYS_TEST ?= 0
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7616 -DD3_TEST_VOLUME=$(TEST_VOLUME) -DD3_KEYS_TEST=$(KEYS_TEST)
 endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)

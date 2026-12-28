@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Writes the key script of the badge test with nobody at it, for port/play/d3_keys.c:
+tools/mkkeys.py [<seconds of flight in level 1> <in the second level> <second level>] > keys.txt
+A new pilot, the menus, level 1 by its briefing, flight, save, load; then the second level by the game's own level list, the
+same, and the power button. The robots of these levels kill a ship that flies blind, so it types the game's own word against
+that, `burgergod` (it holds in the next level too), and `moreclang` for the level list. The energy before the save, after more shots and after the load says whether the load did it."""
+import sys
+one, two, level = (int(x) for x in (sys.argv[1:] + ['120', '90', '8'][len(sys.argv) - 1:]))
+W, S, A, D, ESC, ENTER, UP, DOWN, LEFT, RIGHT = '11', '1f', '1e', '20', '1', '1c', 'e048', 'e050', 'e04b', 'e04d'
+out = []
+p = lambda *lines: out.extend(lines)
+
+
+def fly(seconds, name):
+    # Forward most of the time, a turn after each leg, shots; every 30 s a note
+    p('note before ' + name)
+    legs = [(RIGHT, 500), (LEFT, 900), (UP, 250), (RIGHT, 800), (DOWN, 250), (LEFT, 400)]
+    t, i, noted = 0.0, 0, 0
+    while t < seconds:
+        turn, ms = legs[i % len(legs)]
+        p(f'key {W} down', 'wait 1500', 'bar L 400', 'wait 300', f'key {W} up', f'tap {turn} {ms}')
+        t += 1.5 + .55 + .3 + ms / 1000 + .15
+        if i % 5 == 4:
+            p(f'tap {A} 500', f'tap {S} 600')
+            t += 1.4
+        i += 1
+        if t - noted >= 30:
+            noted = t
+            p(f'note {name} at {t:.0f} s')
+    p('pic ' + name.replace(' ', '-') + '-flown')
+
+
+def save_and_load(slot, name, module):
+    p('bar L 1500', 'wait 1500', f'note {name} before the save')
+    p('key 38 down', 'tap 3c', 'key 38 up', 'wait 3000')
+    p(*[f'tap {DOWN}'] * slot)
+    p(f'tap {ENTER}', 'wait 2000', f'type test{slot}', 'wait 500', f'pic save{slot}', f'tap {ENTER}', 'wait 8000')
+    p(f'file user/savegame/saveg00{slot}', f'note {name} after the save')
+    p('bar L 5000', 'wait 1500', f'note {name} after more shots')
+    p('key 38 down', 'tap 3d', 'key 38 up', 'wait 3000')
+    p(*[f'tap {DOWN}'] * slot)
+    p(f'tap {ENTER}', 'wait 2500', f'pic load{slot}', f'tap {ENTER}', f'until Level Module ({module}) @90', 'until view 1 @60', 'wait 2000')
+    p(f'note {name} after the load', f'pic loaded{slot}')
+
+
+p('until Found 0 pilots @150', 'note menu', 'wait 5000', 'type badge', f'tap {ENTER}', 'wait 3000', *[f'tap {DOWN}'] * 3,
+  f'tap {ENTER}', 'wait 5000', 'pic mainmenu', f'tap {ENTER}', 'until ship: @90', 'wait 2000', f'tap {ESC}', 'until Game paused @20',
+  'wait 2000', f'tap {ENTER}', 'until rend_width=640 @60', 'wait 6000', 'pic briefing', f'tap {ESC}',
+  'until Level Module (level1) @90', 'until view 1 @60', 'wait 1500')
+p('type burgergod', 'wait 1000', 'pic code1')
+fly(one, 'level 1')
+save_and_load(0, 'level 1', 'level1')
+p('type moreclang', 'wait 3000', *[f'tap {DOWN}'] * (level - 1), 'pic levels', f'tap {ENTER}', 'until Destroying bsptree @30',
+  'until NEW rend_width=640 @30', 'wait 10000', 'pic debriefing', f'tap {ESC}',
+  f'until Level Module (level{level}) @120', 'until view 1 @90', 'wait 1500')
+fly(two, f'level {level}')
+save_and_load(1, f'level {level}', f'level{level}')
+p('power')
+print('\n'.join(out))

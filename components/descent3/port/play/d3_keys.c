@@ -1,0 +1,255 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// A test with nobody at the badge (make build RELEASE=1 KEYS_TEST=1): it plays keytest/keys.txt from the game's folder.
+// Its keys go into the BSP's queue as the badge's own do, so d3_input.c, the menus and the game cannot tell them apart.
+// Pilots and saves are in keytest/user, away from the player's. keytest/result.txt gets the outcome. One step a line:
+//   wait <ms>             until <text> [@<s>]     the engine's log has a new line with this text; else the test ends
+//   key <hex> down|up     tap <hex> [<ms>]        PC set 1
+//   bar L|M|R [<ms>]      type <text>             power          the power button
+//   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
+//   file <path>           a line in result.txt: a file's size and whether a save's end mark is there
+//   pic <name>            the picture on the panel, to keytest/<name>.565
+// host/play_shim.cpp runs this same file on the PC.
+#if defined(D3_KEYS_TEST) || !defined(ESP_PLATFORM)
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "bsp/input.h"
+#include "d3_play.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+
+static const char TAG[] = "keys";
+
+#define DEFAULT_WAIT_S 60
+#define LIMIT_S        780  // the whole test
+
+static QueueHandle_t queue;
+static char          folder[80];
+static FILE*         result;
+
+// ---- The engine's log, for "until" ----
+#define LINES 64
+static char        line_ring[LINES][160];
+static atomic_uint lines_in;
+static unsigned    lines_seen;
+static char        ship[200];
+
+// Called by the engine's thread
+void d3_keys_log(const char* line) {
+    if (strncmp(line, "ship: ", 6) == 0) {
+        strlcpy(ship, line + 6, sizeof(ship));
+    }
+    const unsigned n = atomic_load(&lines_in);
+    strlcpy(line_ring[n % LINES], line, sizeof(line_ring[0]));
+    atomic_store(&lines_in, n + 1);
+}
+
+static bool until(const char* text, int seconds) {
+    const int64_t end = d3_host_us() + seconds * 1000000ll;
+    while (d3_host_us() < end) {
+        const unsigned n = atomic_load(&lines_in);
+        if (n - lines_seen > LINES) {
+            lines_seen = n - LINES;
+        }
+        while (lines_seen != n) {
+            if (strstr(line_ring[lines_seen++ % LINES], text) != NULL) {
+                return true;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return false;
+}
+
+// ---- The outcome ----
+static void say(const char* format, ...) {
+    char    line[400];
+    va_list a;
+    va_start(a, format);
+    vsnprintf(line, sizeof(line), format, a);
+    va_end(a);
+    ESP_LOGI(TAG, "%s", line);
+    if (result != NULL) {
+        fprintf(result, "%.1f %s\n", (double)d3_host_us() / 1e6, line);
+        fflush(result);
+        fsync(fileno(result));
+    }
+}
+
+static void note(const char* text) {
+    static unsigned pictures;
+    static int64_t  at;
+    const unsigned  now_pictures = d3_keys_pictures();
+    const int64_t   now          = d3_host_us();
+    d3_host_memory_t m;
+    d3_host_memory(&m);
+    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %u, lowest %u; %s", text, now_pictures - pictures,
+        (double)(now - at) / 1e6, (now_pictures - pictures) * 1e6 / (double)(now - at + 1), (unsigned)m.psram_free,
+        (unsigned)m.psram_lowest, ship);
+    pictures = now_pictures;
+    at       = now;
+}
+
+static void file(const char* name) {
+    char path[200], end[8] = "";
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    FILE* f    = fopen(path, "rb");
+    long  size = -1;
+    if (f != NULL) {
+        fseek(f, 0, SEEK_END);
+        size = ftell(f);
+        fseek(f, size > 8 ? size - 8 : 0, SEEK_SET);
+        fread(end, 1, sizeof(end), f);
+        fclose(f);
+    }
+    say("file %s: %ld bytes%s", name, size, memcmp(end, "D3SAVEOK", 8) == 0 ? ", with the end mark" : "");
+}
+
+// ---- The keys ----
+static void send(const bsp_input_event_t* e) {
+    if (xQueueSend(queue, e, 0) != pdTRUE) {
+        say("LOST: the BSP's queue is full");
+    }
+}
+static void scancode(unsigned code, bool down) {
+    bsp_input_event_t e = {.type = INPUT_EVENT_TYPE_SCANCODE};
+    e.args_scancode.scancode = (bsp_input_scancode_t)(code | (down ? 0 : BSP_INPUT_SCANCODE_RELEASE_MODIFIER));
+    send(&e);
+}
+static void bar(char which, bool down) {
+    scancode(BSP_INPUT_SCANCODE_SPACE, down);
+    bsp_input_event_t e = {.type = INPUT_EVENT_TYPE_NAVIGATION};
+    e.args_navigation.key = which == 'L'   ? BSP_INPUT_NAVIGATION_KEY_SPACE_L
+                            : which == 'M' ? BSP_INPUT_NAVIGATION_KEY_SPACE_M
+                                           : BSP_INPUT_NAVIGATION_KEY_SPACE_R;
+    e.args_navigation.state = down;
+    send(&e);
+}
+static void tap(unsigned code, int ms) {
+    scancode(code, true);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    scancode(code, false);
+    vTaskDelay(pdMS_TO_TICKS(150));
+}
+static void power(void) {
+    bsp_input_event_t e = {.type = INPUT_EVENT_TYPE_ACTION};
+    e.args_action.type  = BSP_INPUT_ACTION_TYPE_POWER_BUTTON;
+    e.args_action.state = true;
+    send(&e);
+}
+
+static bool step(char* line) {
+    static const char codes[] = "\1\1" "1234567890-=\1\1qwertyuiop[]\1\1asdfghjkl;'`\1\\zxcvbnm,./";
+    char              a[100], b[8];
+    char              path[200];
+    unsigned          n;
+    int               ms = 100;
+    if (sscanf(line, "wait %d", &ms) == 1) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+    } else if (strncmp(line, "until ", 6) == 0) {
+        char* at = strstr(line, " @");
+        ms       = at != NULL ? atoi(at + 2) : DEFAULT_WAIT_S;
+        if (at != NULL) {
+            *at = 0;
+        }
+        if (!until(line + 6, ms)) {
+            say("NEVER CAME in %d s: %s", ms, line + 6);
+            return false;
+        }
+    } else if (sscanf(line, "key %x %7s", &n, b) == 2) {
+        scancode(n, b[0] == 'd');
+    } else if (sscanf(line, "tap %x %d", &n, &ms) >= 1) {
+        tap(n, ms);
+    } else if (sscanf(line, "bar %1s %d", b, &ms) >= 1) {
+        bar(b[0], true);
+        vTaskDelay(pdMS_TO_TICKS(ms));
+        bar(b[0], false);
+        vTaskDelay(pdMS_TO_TICKS(150));
+    } else if (strncmp(line, "type ", 5) == 0) {
+        for (const char* c = line + 5; *c; c++) {
+            const char* p = strchr(codes, *c);
+            if (p != NULL) {
+                tap((unsigned)(p - codes), 100);
+            }
+        }
+    } else if (strncmp(line, "note ", 5) == 0) {
+        note(line + 5);
+    } else if (sscanf(line, "file %99s", a) == 1) {
+        file(a);
+    } else if (sscanf(line, "pic %99s", a) == 1) {
+        snprintf(path, sizeof(path), "%s/%s.565", folder, a);
+        d3_keys_picture(path);
+    } else if (strcmp(line, "power") == 0) {
+        power();
+    } else {
+        say("NOT UNDERSTOOD: %s", line);
+        return false;
+    }
+    return true;
+}
+
+static void player(void* arg) {
+    FILE*         f     = arg;
+    char          line[160];
+    const int64_t begin = d3_host_us();
+    bool          ok    = true;
+    say("the test starts");
+    while (ok && fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] == 0 || line[0] == '#') {
+            continue;
+        }
+        ESP_LOGI(TAG, "%s", line);
+        ok = step(line);
+        if (ok && d3_host_us() - begin > LIMIT_S * 1000000ll) {
+            say("TOO LONG: %s", line);
+            ok = false;
+        }
+    }
+    fclose(f);
+    if (ok) {
+        say("the test is at its end");
+    } else {
+        note("stopped");
+        char path[100];
+        snprintf(path, sizeof(path), "%s/stopped.565", folder);
+        d3_keys_picture(path);
+        power();
+    }
+    vTaskDelete(NULL);
+}
+
+void d3_keys_prepare(void) {
+    char path[160];
+    snprintf(folder, sizeof(folder), "%s/keytest", d3_host_dir());
+    snprintf(path, sizeof(path), "%s/user", folder);
+    mkdir(path, 0777);
+    setenv("D3_USER", path, 1);  // read by the engine when it starts
+    setenv("D3_SHIP", "1", 1);
+    snprintf(path, sizeof(path), "%s/user/savegame", folder);
+    mkdir(path, 0777);
+}
+
+void d3_keys_start(void) {
+    char path[160];
+    snprintf(path, sizeof(path), "%s/keys.txt", folder);
+    FILE* f = fopen(path, "r");
+    if (f == NULL || bsp_input_get_queue(&queue) != ESP_OK) {
+        ESP_LOGE(TAG, "No %s", path);
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/result.txt", folder);
+    result = fopen(path, "w");
+    // As the BSP's task that sends the keys: above the game and the drawing (d3_app.c, raise_key_tasks())
+    xTaskCreatePinnedToCore(player, "d3-keys", 8192, f, 7, NULL, 1);
+}
+#endif

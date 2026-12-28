@@ -285,6 +285,8 @@ static void person(void *) {
   }
 }
 void shim_start() {
+  if (!access((std::string(d3_host_dir()) + "/keytest/keys.txt").c_str(), R_OK)) // the badge's own player of keys
+    d3_keys_prepare(), d3_keys_start();
   d3_sound_start();
   d3_input_start();
   xTaskCreatePinnedToCore(person, "person", 0, nullptr, 0, nullptr, 1);

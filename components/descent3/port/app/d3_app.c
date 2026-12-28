@@ -65,6 +65,9 @@ void d3_host_sleep_ms(int ms) {
     vTaskDelay(pdMS_TO_TICKS(ms));
 }
 void d3_host_log(const char* line) {
+#ifdef D3_KEYS_TEST
+    d3_keys_log(line);
+#endif
     // The log on the card cuts a line at 256 characters
     size_t n = strlen(line);
     while (n > 200) {
@@ -151,7 +154,24 @@ bool d3_host_panel(uint16_t** buffers, int n, int w, int h, bool show) {
     }
     return true;
 }
+#ifdef D3_KEYS_TEST
+static const uint16_t* shown;
+static int             shown_w, shown_h;
+unsigned d3_keys_pictures(void) {
+    tpk_display_stats_t t;
+    tpk_display_get_stats(&t);
+    return (unsigned)t.presented;
+}
+void d3_keys_picture(const char* path) {
+    if (shown != NULL) {
+        tpk_display_dump_picture(path, shown, shown_w, shown_h, 0, false);
+    }
+}
+#endif
 void d3_host_show(const uint16_t* rgb565) {
+#ifdef D3_KEYS_TEST
+    shown = rgb565, shown_w = 400, shown_h = 240;
+#endif
     if (panel_on) {
         tpk_display_present_async(rgb565);
     }
@@ -169,6 +189,9 @@ bool d3_host_panel_sizes(uint16_t** buffers, int n, int w, int h, int big_w, int
     return p != NULL;
 }
 void d3_host_show_sized(const uint16_t* rgb565, int w, int h) {
+#ifdef D3_KEYS_TEST
+    shown = rgb565, shown_w = w, shown_h = h;
+#endif
     if (panel_on) {
         tpk_display_present_async_sized(rgb565, w, h, 0);
     }
@@ -358,6 +381,10 @@ void d3_tanmatsu_start(void) {
 #ifdef D3_PLAY
     d3_sound_start();
     d3_input_start();
+#ifdef D3_KEYS_TEST
+    d3_keys_prepare();
+    d3_keys_start();
+#endif
 #endif
     // Above the drawing (4), which can fill core 1
     xTaskCreatePinnedToCore(heartbeat_task, "d3-heartbeat", 5120, NULL, 5, NULL, 1);

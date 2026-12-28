@@ -432,6 +432,28 @@ One script of six minutes at volume 0, no crash: level 8 save, load, flight, sav
 - The log of the run (`d3-log.txt`) has the phases; `D3SCOUT_LOG` has only the states and frames.
 - Not tested on the badge: saving through the menus by hand, the sound of this build, a power loss in a save.
 
+### Slot of 2026-12-28, about 13:05: the release files, played by keys with nobody at the badge
+
+Written before the run. The files of c190843 (`work/play5`) and a variant of them (`work/play6`).
+
+**The variant** is the release configuration with `KEYS_TEST=1`: `port/play/d3_keys.c` plays `/sd/descent3/keytest/keys.txt` (made by
+`tools/mkkeys.py 120 60 8`) into the BSP's input queue, the same events as the badge's keys give. Pilot and saves are in `keytest/user`, and
+the engine writes a line with the ship's speed and energy four times a second. The engine's library is the one of the release; its plugin is
+linked against the variant's app, so the file is another one. The script types two of the game's own code words: `burgergod`, because a ship
+that flies blind is shot down in 20 s, and `moreclang` for the level list. It is not a test of the hands, of USB devices or of the real keys' wiring.
+
+**The bar**
+
+1. The variant: from the start to the power button in one run, with no crash, no "NEVER CAME", "LOST" or "TOO LONG" in `result.txt`.
+2. Level 1, two minutes of flight: at least 20 pictures a second on average. Level 8, one minute: at least 18 (19.5 and 20.4 were measured by script).
+3. Both saves have the end mark. After each load the energy is what it was before the save, and not what it was after more shots.
+4. The lowest free PSRAM stays above 1 MB, also in the change from level 1 to 8 through the game's own list, which no badge has done yet
+   (the PC's estimate of that moment is 0.8 MB, with a count that was 1.3 MB too low in level 8 before).
+5. The sound runs at the volume of the launcher; no more than 5 gaps in it in the two flights together.
+6. The pictures on the card show menu, cockpit, save and load lists as on the PC.
+7. The untouched release files: main menu in at most 95 s.
+8. Afterwards the owner's pilot and registry are byte for byte as before, and `com.annejan.descent3.play` has its old CRC.
+
 ## Release, begun on 2026-12-28
 
 `tools/getengine.sh` and `make release` make the three files of a release from a fresh clone; `.github/workflows/build.yml` does the same.
