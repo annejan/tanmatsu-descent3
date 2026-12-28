@@ -77,7 +77,7 @@ Installed from the app repository, the last two are in the app's own folder, and
 
 ## Controls
 
-All of them can be changed in the game's menu (F2).
+All of them can be changed in the game's menu: Esc or Start, then OPTIONS, CONFIG.
 
 | | Badge or USB keyboard | USB gamepad | USB mouse |
 |---|---|---|---|
@@ -90,9 +90,10 @@ All of them can be changed in the game's menu (F2).
 | Flare, afterburner | F, left Shift | Y, X | middle, - |
 | Next primary, secondary weapon | comma, period | stick buttons | wheel |
 | Automap, rear view, headlight, countermeasure | Tab, R, H, B | Select | |
-| Menu | Esc | Start | |
-| Save, load | Alt+F2, Alt+F3 | | |
+| Menu: save, load, options, mission log, guide-bot, abort | Esc | Start | |
+| Save, load, options, mission log, guide-bot | Alt+F2, Alt+F3, F2, Shift+Tab, F4 | in the menu | |
 | In menus: move, choose, back | arrows, Enter, Esc | d-pad or left stick, A, B | move, left, - |
+| On the automap: terrain, back to the ship, upright, close | F1, F2, F3, Esc | X, Y, left stick button, B | |
 | Volume; frame rate; back to the launcher | volume keys; F6 (purple diamond); power button | | |
 
 Saving writes the new game beside the old one first, so a save that is cut off does not take the older one with it.

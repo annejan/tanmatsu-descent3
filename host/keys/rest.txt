@@ -53,6 +53,17 @@ pic r4
 tap 1
 until paused
 wait 500
+# the last one of the menu: Abort game
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 1500
 tap 1c
 wait 4000
 pic r5

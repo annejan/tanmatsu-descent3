@@ -20,6 +20,17 @@ wait 500
 tap 1
 until Game paused
 wait 700
+# the last one of the menu: Abort game
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 1500
 tap 1c
 until rend_width=640 @40
 wait 3000

@@ -57,7 +57,19 @@ key 11 up
 bar L 1000
 wait 1000
 pic 8-flight
+# the menu of the flight, and its last button: Abort game
 tap 1
+wait 1500
+pic 8-menu
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap e050
+tap 1c
 wait 2000
 pic 9-abort
 mark

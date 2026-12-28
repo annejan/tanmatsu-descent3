@@ -57,7 +57,7 @@ def save_and_load(slot, name):
 
 p('until Found 0 pilots @150', 'note menu', *['walk on'] * walk, 'wait 5000', 'type badge', f'tap {ENTER}', 'wait 3000', *[f'tap {DOWN}'] * 3,
   f'tap {ENTER}', 'wait 5000', 'pic mainmenu', f'tap {ENTER}', 'until ship: @90', 'wait 2000', f'tap {ESC}', 'until Game paused @20',
-  'wait 2000', 'mark', f'tap {ENTER}', 'wait 8000', 'pic briefing', f'leave {ESC} stores: models @90', 'until view 1 @60', 'wait 1500')
+  'wait 2000', *[f'tap {DOWN}'] * 8, f'tap {ENTER}', 'wait 1500', 'mark', f'tap {ENTER}', 'wait 8000', 'pic briefing', f'leave {ESC} stores: models @90', 'until view 1 @60', 'wait 1500')
 p('type burgergod', 'wait 1000', 'pic code1')
 fly(one, 'level 1')
 if one > 60:

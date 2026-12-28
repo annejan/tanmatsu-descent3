@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2
+
+- Volume, brightness, detail and the other settings are kept when the game starts again. Before, they were lost.
+- Esc (gamepad: Start) in flight opens a menu: resume, save, load, options, mission log, guide-bot, keys and abort. Before,
+  Esc asked at once whether to abort, and the other windows needed a function key.
+- Every window of the flight works with the badge's keys alone and with a gamepad alone. On the automap, B closes it.
+- Esc in one screen of the mission log leaves that screen only.
+- The controls' "?" buttons, which clear a key or invert an axis, can be reached with the arrow keys and the d-pad.
+- The list of missions has each mission once.
+- Pictures go to the screen in smaller pieces, against light blue blinks.
+
 ## 0.1.1
 
 - The main menu, lists, sliders and text boxes show where the focus is.

@@ -20,6 +20,7 @@
 long d3_game_frame();
 bool D3_real_ctrl, D3_real_alt; // ddio/key.cpp
 
+bool D3_map_open; // Descent3/TelComAutoMap.cpp
 namespace {
 struct Map {
   uint16_t code;
@@ -96,7 +97,7 @@ unsigned pad_buttons; // as SDL numbers them
 bool stick_asked;     // the engine read the pad itself since the last pump: in flight, and where it waits for a new binding
 
 void pump_pad(bool flying) {
-  static const uint32_t keys[] = {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_RETURN, SDLK_ESCAPE};
+  static const uint32_t keys[] = {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_RETURN, SDLK_ESCAPE, SDLK_F1, SDLK_F2, SDLK_F3};
   static unsigned held;
   d3_host_pad(&pad);
   const unsigned b = pad.now | pad.pressed; // a tap between two pictures too
@@ -108,8 +109,14 @@ void pump_pad(bool flying) {
            (on(D3_PAD_LEFT) || pad.lx < -PUSHED) << 2 | (on(D3_PAD_RIGHT) || pad.lx > PUSHED) << 3 | on(D3_PAD_A) << 4 |
            on(D3_PAD_B) << 5;
   }
-  want |= on(D3_PAD_START) << 5; // also on the automap, which reads the stick itself
-  for (int i = 0; i < 6; i++)
+  want |= on(D3_PAD_START) << 5;
+  // The map reads the stick itself, as the flight does. What fires there goes back or helps here; Select closes the map.
+  static bool map_keys; // until they are up again: B leaves the map, and not at once the next window too
+  constexpr unsigned MAP_KEYS = 1u << D3_PAD_B | 1u << D3_PAD_X | 1u << D3_PAD_Y | 1u << D3_PAD_L3;
+  map_keys = (D3_map_open && !flying) || (map_keys && (b & MAP_KEYS));
+  if (map_keys)
+    want |= on(D3_PAD_B) << 5 | on(D3_PAD_X) << 6 | on(D3_PAD_Y) << 7 | on(D3_PAD_L3) << 8;
+  for (int i = 0; i < 9; i++)
     if ((want ^ held) >> i & 1)
       push_key(keys[i], want >> i & 1);
   held = want;

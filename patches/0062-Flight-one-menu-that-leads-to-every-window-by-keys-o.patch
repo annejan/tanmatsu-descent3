@@ -1,0 +1,258 @@
+From 9769f51c9bf2e84c7a363734e6525dadabb043d2 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Tue, 29 Dec 2026 00:37:59 +0100
+Subject: [PATCH] Flight: one menu that leads to every window, by keys or by a
+ pad alone
+
+Esc opened the question whether to abort the mission. Saving, loading, the options, the mission log and the guide-bot each had a key of their own and nothing on a gamepad. Esc, which is also what a pad's Start sends, now opens a small menu with all of them; aborting is its last button. In a game with others and in a demo it is as before, because the game cannot stand still there.
+
+Also: Esc held in a screen of the mission log no longer leaves the log's menu too. The window with the keys closes by Esc. The question marks of the control pages, which clear a binding or invert an axis, can be reached with the arrows. The automap tells the port that it is open, so that a pad's B can close it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/CtlCfgElem.cpp    | 13 +++++----
+ Descent3/CtlCfgElem.h      |  3 +-
+ Descent3/GameLoop.cpp      |  4 ++-
+ Descent3/TelCom.cpp        |  6 +++-
+ Descent3/TelComAutoMap.cpp |  7 +++++
+ Descent3/gamesequence.cpp  | 56 ++++++++++++++++++++++++++++++++++++++
+ Descent3/gamesequence.h    |  1 +
+ Descent3/help.cpp          |  6 +++-
+ 8 files changed, 87 insertions(+), 9 deletions(-)
+
+diff --git a/Descent3/CtlCfgElem.cpp b/Descent3/CtlCfgElem.cpp
+index df514a8..f184107 100644
+--- a/Descent3/CtlCfgElem.cpp
++++ b/Descent3/CtlCfgElem.cpp
+@@ -587,7 +587,7 @@ void cfg_element::OnDraw() {
+ 
+   if (m_fnid != -1) {
+     UITextItem text(GADGET9_NEWUI_FONT, "?", NEWUI_GADGETFONT_COLOR);
+-    if (m_curslot == CFGELEM_SLOT_CLEAR && CHECK_FLAG(m_flags, F_ELEM_HILITE)) {
++    if (m_curslot == CFGELEM_SLOT_CLEAR && (CHECK_FLAG(m_flags, F_ELEM_HILITE) || m_infocus)) {
+       m_xbtn_bmp_lit->draw(x, 0);
+     } else {
+       m_xbtn_bmp->draw(x, 0);
+@@ -649,10 +649,13 @@ void cfg_element::OnDraw() {
+ }
+ 
+ void cfg_element::OnKeyDown(int key) {
+-  if (key == KEY_RIGHT && m_curslot < (N_CFGELEM_SLOTS - 1)) {
+-    m_slot = ++m_curslot; // Enter takes this one, as a click does
+-  } else if (key == KEY_LEFT && m_curslot > 0) {
+-    m_slot = --m_curslot;
++  if (UsesArrow(key)) {
++    // From left to right: "?", the first slot, the second. Enter takes the one that is lit, as a click does.
++    if (key == KEY_RIGHT)
++      m_curslot = m_curslot == CFGELEM_SLOT_CLEAR ? 0 : m_curslot + 1;
++    else
++      m_curslot = m_curslot == 0 ? CFGELEM_SLOT_CLEAR : m_curslot - 1;
++    m_slot = m_curslot;
+   } else if (key == (KEY_CTRLED + KEY_C)) {
+     // clear binding.
+     tCfgDataParts cfgparts;
+diff --git a/Descent3/CtlCfgElem.h b/Descent3/CtlCfgElem.h
+index 657f198..b6b268d 100644
+--- a/Descent3/CtlCfgElem.h
++++ b/Descent3/CtlCfgElem.h
+@@ -108,7 +108,8 @@ protected:
+   virtual void OnDraw();
+   virtual void OnKeyDown(int key);
+   virtual bool UsesArrow(int key) const {
+-    return (key == KEY_LEFT && m_curslot > 0) || (key == KEY_RIGHT && m_curslot < N_CFGELEM_SLOTS - 1);
++    return (key == KEY_LEFT && m_curslot != CFGELEM_SLOT_CLEAR) ||
++           (key == KEY_RIGHT && m_curslot != N_CFGELEM_SLOTS - 1);
+   };
+   virtual void OnMouseBtnDown(int btn);
+   virtual void OnMouseBtnUp(int btn);
+diff --git a/Descent3/GameLoop.cpp b/Descent3/GameLoop.cpp
+index 49fe5d2..0af83e3 100644
+--- a/Descent3/GameLoop.cpp
++++ b/Descent3/GameLoop.cpp
+@@ -1234,7 +1234,9 @@ void ProcessNormalKey(int key) {
+     return;
+ 
+   case KEY_ESC:
+-    Game_interface_mode = GAME_EXIT_CONFIRM;
++    // The game stands still behind the small menu, which it cannot in a game with others
++    Game_interface_mode =
++        (Game_mode & GM_MULTI) || Demo_flags == DF_PLAYBACK ? GAME_EXIT_CONFIRM : GAME_MENU_INTERFACE;
+     return;
+ 
+   case KEY_PAUSE:
+diff --git a/Descent3/TelCom.cpp b/Descent3/TelCom.cpp
+index 13b6f1f..1d5e4cb 100644
+--- a/Descent3/TelCom.cpp
++++ b/Descent3/TelCom.cpp
+@@ -1312,6 +1312,7 @@ bool TelComMainMenu(tTelComInfo *tcs) {
+   TelCom_AddCustomKeyEvent(KEY_DOWN, 0x13); // down arrow
+   TelCom_AddCustomKeyEvent(KEY_UP, 0x14);   // up arrow
+ 
++  bool esc_was_up = false;
+   while (!done) {
+     Sound_system.BeginSoundFrame(Telcom_called_from_game);
+ 
+@@ -1348,7 +1349,10 @@ bool TelComMainMenu(tTelComInfo *tcs) {
+ 
+     TelcomRenderScreen();
+     Descent->defer();
+-    if (KEY_STATE(KEY_ESC))
++    // The press that left one of the screens leaves that one only: Esc has to come up first
++    if (!KEY_STATE(KEY_ESC))
++      esc_was_up = true;
++    else if (esc_was_up)
+       Telcom_system.state = TCS_POWEROFF;
+ 
+     Sound_system.EndSoundFrame();
+diff --git a/Descent3/TelComAutoMap.cpp b/Descent3/TelComAutoMap.cpp
+index ad65d96..947637a 100644
+--- a/Descent3/TelComAutoMap.cpp
++++ b/Descent3/TelComAutoMap.cpp
+@@ -340,6 +340,10 @@ bool TelComAutoMap(tTelComInfo *tcs) {
+   TelcomRenderSetCallback(TCAMCallback);
+ 
+   ResumeControls(); // need to do because we're most likely coming from game.
++#ifdef D3_PLAY
++  extern bool D3_map_open; // the pad's buttons then are keys: back, and the functions of F1 to F3
++  D3_map_open = true;
++#endif
+ 
+   while (!done) {
+     ct_packet automap_key;
+@@ -372,6 +376,9 @@ bool TelComAutoMap(tTelComInfo *tcs) {
+     Sound_system.EndSoundFrame();
+   }
+ 
++#ifdef D3_PLAY
++  D3_map_open = false;
++#endif
+   SuspendControls();
+ 
+   DestroyAllScreens();
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 6ce885c..41e6c3d 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1972,6 +1972,54 @@ void GameFrameUI() {
+   Last_game_state = Game_state;
+ }
+ 
++// Esc, or Start on a gamepad: from here all windows of the flight can be reached without their own keys.
++// Returns the interface to go to; GAME_INTERFACE is the flight.
++static int FlightMenu() {
++  constexpr int WND_W = 224, ITEM_H = 20, FIRST_ID = 0x100;
++  const bool alive = !(Players[Player_num].flags & (PLAYER_FLAGS_DYING | PLAYER_FLAGS_DEAD));
++  struct {
++    const char *title;
++    int mode;
++    bool shown;
++  } const items[] = {
++      {"Resume", GAME_INTERFACE, true},
++      {TXT_SAVEGAME, GAME_SAVE_INTERFACE, alive && !Cinematic_inuse}, // as their keys, see ProcessNormalKey()
++      {TXT_LOADGAME, GAME_LOAD_INTERFACE, !Cinematic_inuse},
++      {TXT_MENUOPTIONS, GAME_OPTIONS_INTERFACE, true},
++      {"Mission log", GAME_TELCOM_BRIEFINGS, true},
++      {TXT_GUIDEBOT, GAME_BUDDY_INTERFACE, alive},
++      {TXT_HELP, GAME_HELP_INTERFACE, true},
++      {TXT(TXI_HLPQUIT), GAME_EXIT_CONFIRM, true},
++  };
++  int shown = 0;
++  for (const auto &item : items)
++    shown += item.shown;
++
++  newuiTiledWindow wnd;
++  wnd.Create(nullptr, 0, 0, WND_W, shown * ITEM_H + 56);
++  newuiSheet *sheet = wnd.GetSheet();
++  int y = 0;
++  for (size_t i = 0; i < std::size(items); i++) {
++    if (!items[i].shown)
++      continue;
++    sheet->NewGroup(nullptr, 0, y);
++    sheet->AddLongButton(items[i].title, FIRST_ID + i);
++    y += ITEM_H;
++  }
++  wnd.AddAcceleratorKey(KEY_ESC, UID_CANCEL);
++  wnd.Open();
++  ddio_MouseQueueFlush(); // clicks of the flight
++  int res;
++  do {
++    res = wnd.DoUI();
++  } while (res != UID_CANCEL && res != NEWUIRES_FORCEQUIT &&
++           !(res >= FIRST_ID && res < FIRST_ID + static_cast<int>(std::size(items))));
++  wnd.Close();
++  wnd.Destroy();
++  return res >= FIRST_ID && res < FIRST_ID + static_cast<int>(std::size(items)) ? items[res - FIRST_ID].mode
++                                                                               : GAME_INTERFACE;
++}
++
+ void RunGameMenu() {
+   bool pause_game = false;
+ 
+@@ -1989,6 +2037,12 @@ void RunGameMenu() {
+       D3MusicResume();
+     }
+ 
++    if (Game_interface_mode == GAME_MENU_INTERFACE) {
++      ui_ShowCursor();
++      Game_interface_mode = FlightMenu();
++      ui_HideCursor();
++    }
++
+ #ifdef D3_PLAY
+     // These are made for 640 x 480 and do not fit in the flight's smaller picture; the game stands still behind them
+     const bool large = !(Game_mode & GM_MULTI) &&
+@@ -2002,6 +2056,8 @@ void RunGameMenu() {
+     }
+ #endif
+     switch (Game_interface_mode) {
++    case GAME_INTERFACE: // back from the small menu
++      break;
+     case GAME_OPTIONS_INTERFACE: {
+       extern void OptionsMenu();
+       ui_ShowCursor();
+diff --git a/Descent3/gamesequence.h b/Descent3/gamesequence.h
+index 8f76443..0acb29d 100644
+--- a/Descent3/gamesequence.h
++++ b/Descent3/gamesequence.h
+@@ -144,6 +144,7 @@ enum tGameState {
+ #define GAME_DEMO_LOOP 14
+ #define GAME_LEVEL_WARP 15
+ #define GAME_DEBUGGRAPH_INTERFACE 16
++#define GAME_MENU_INTERFACE 17 // the small menu that leads to the other ones
+ 
+ //	variables
+ extern tGameState Game_state;
+diff --git a/Descent3/help.cpp b/Descent3/help.cpp
+index 6eda8a0..7a6bff8 100644
+--- a/Descent3/help.cpp
++++ b/Descent3/help.cpp
+@@ -139,6 +139,7 @@
+ #include <stdarg.h>
+ #include "newui.h"
+ #include "grtext.h"
++#include "game.h"
+ #include "gamefont.h"
+ #include "stringtable.h"
+ 
+@@ -211,6 +212,7 @@ void HelpDisplay(void) {
+ 
+   // add commands
+   help_wnd.AddAcceleratorKey(KEY_F1, UID_CANCEL);
++  help_wnd.AddAcceleratorKey(KEY_ESC, UID_CANCEL);
+ 
+   strs_to_print = 0;
+ 
+@@ -227,7 +229,9 @@ void HelpDisplay(void) {
+ 
+   sheet->NewGroup(nullptr, 130, 10);
+   for (index = 1; index < strs_to_print; index += 2) {
+-    if (index < strs_to_print) {
++    if (HelpText[index] == TXI_HLPQUIT && !(Game_mode & GM_MULTI)) {
++      sheet->AddText("Menu"); // FlightMenu() in gamesequence.cpp; "Abort game" is its last button
++    } else if (index < strs_to_print) {
+       sheet->AddText(TXT(HelpText[index]));
+     }
+   }
+-- 
+2.98.0
+
