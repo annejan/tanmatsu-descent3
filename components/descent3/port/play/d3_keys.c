@@ -11,6 +11,8 @@
 //   key <hex> down|up     tap <hex> [<ms>]        PC set 1
 //   bar L|M|R [<ms>]      type <text>             power          the power button
 //   pad <hex> [<ms>]      taps these buttons of a pad (1 << D3_PAD_*); "pad off": the real one again
+//   again                 leaves the game; the app starts again and plays the next file: keys2.txt after keys.txt, ...
+//   settings              a line in result.txt: the last "settings:" line of the engine, which it writes in flight
 //   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
 //   walk on|off           asks for the largest free block at every heartbeat and report, as play9 did
 //   level end             the level is won, as its script says it after the last goal
@@ -47,12 +49,15 @@ static FILE*         result;
 static char        line_ring[LINES][160];
 static atomic_uint lines_in;
 static unsigned    lines_seen;
-static char        ship[200];
+static char        ship[200], settings[160];
 
 // Called by the engine's thread
 void d3_keys_log(const char* line) {
     if (strncmp(line, "ship: ", 6) == 0) {
         strlcpy(ship, line + 6, sizeof(ship));
+    }
+    if (strncmp(line, "settings: ", 10) == 0) {
+        strlcpy(settings, line, sizeof(settings));
     }
     const unsigned n = atomic_load(&lines_in);
     strlcpy(line_ring[n % LINES], line, sizeof(line_ring[0]));
@@ -172,6 +177,23 @@ static void power(void) {
     send(&e);
 }
 
+// keytest/next.txt holds the number of the file for the next start. It goes away when it is read, so that a crash ends the row.
+static int  round_now = 1;
+static void next_round(void) {
+    char path[160];
+    snprintf(path, sizeof(path), "%s/next.txt", folder);
+    FILE* f = fopen(path, "w");
+    if (f == NULL) {
+        say("NO next.txt");
+        power();
+        return;
+    }
+    fprintf(f, "%d\n", round_now + 1);
+    fclose(f);
+    say("start %d ends", round_now);
+    d3_keys_again();
+}
+
 static bool step(char* line) {
     static const char codes[] = "\1\1" "1234567890-=\1\1qwertyuiop[]\1\1asdfghjkl;'`\1\\zxcvbnm,./";
     char              a[100], b[8];
@@ -238,6 +260,10 @@ static bool step(char* line) {
         d3_refresh_walk(line[6] == 'n');
     } else if (strcmp(line, "level end") == 0) {
         atomic_store(&level_end, true);
+    } else if (strcmp(line, "again") == 0) {
+        next_round();
+    } else if (strcmp(line, "settings") == 0) {
+        say("%s", settings[0] != 0 ? settings : "NO settings line yet");
     } else if (strcmp(line, "power") == 0) {
         power();
     } else {
@@ -280,7 +306,8 @@ static void player(void* arg) {
 
 void d3_keys_prepare(void) {
     char path[160];
-    snprintf(folder, sizeof(folder), "%s/keytest", d3_host_dir());
+    snprintf(folder, sizeof(folder), "%s/keytest", d3_host_own_dir());
+    mkdir(folder, 0777);
     snprintf(path, sizeof(path), "%s/user", folder);
     mkdir(path, 0777);
     setenv("D3_USER", path, 1);  // read by the engine when it starts
@@ -291,14 +318,27 @@ void d3_keys_prepare(void) {
 
 void d3_keys_start(void) {
     char path[160];
-    snprintf(path, sizeof(path), "%s/keys.txt", folder);
+    snprintf(path, sizeof(path), "%s/next.txt", folder);
     FILE* f = fopen(path, "r");
+    if (f != NULL) {
+        if (fscanf(f, "%d", &round_now) != 1 || round_now < 1) {
+            round_now = 1;
+        }
+        fclose(f);
+        remove(path);
+    }
+    char number[12] = "";
+    if (round_now > 1) {
+        snprintf(number, sizeof(number), "%d", round_now);
+    }
+    snprintf(path, sizeof(path), "%s/keys%s.txt", folder, number);
+    f = fopen(path, "r");
     if (f == NULL || bsp_input_get_queue(&queue) != ESP_OK) {
         ESP_LOGE(TAG, "No %s", path);
         return;
     }
     snprintf(path, sizeof(path), "%s/result.txt", folder);
-    result = fopen(path, "w");
+    result = fopen(path, round_now > 1 ? "a" : "w");
     // As the BSP's task that sends the keys: above the game and the drawing (d3_app.c, raise_key_tasks())
     xTaskCreatePinnedToCore(player, "d3-keys", 8192, f, 7, NULL, 1);
 }

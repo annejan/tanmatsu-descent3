@@ -35,9 +35,12 @@
 #include "program.h"
 #include "scout.h"
 #ifdef D3_PLAY
+#include "config.h"
+#include "d3music.h"
 #include "game.h"
 #include "gameloop.h"
 #include "gamesequence.h"
+#include "hlsoundlib.h"
 #include "object.h"
 #include "player.h"
 #include "weapon.h"
@@ -370,6 +373,15 @@ static void say_ship() {
       "flares %d view %d state %d", vm_Dot3Product(v, o.orient.rvec), vm_Dot3Product(v, o.orient.uvec), vm_Dot3Product(v, o.orient.fvec), r.x(), r.y(), r.z(),
       p.weapon[PW_PRIMARY].index, p.weapon[PW_SECONDARY].index, p.energy, p.afterburn_time_left, shots, flares,
       Viewer_object == Player_object, Game_interface_mode);
+#ifdef D3_KEYS_TEST
+  static std::string settings;
+  char now[160];
+  snprintf(now, sizeof now, "settings: effects %.2f, music %.2f, gamma %.2f, view %.0f, depth %.0f, detail level %d",
+           Sound_system.GetMasterVolume(), D3MusicGetVolume(), Render_preferred_state.gamma, Render_FOV_setting,
+           Detail_settings.Terrain_render_distance / 16, Default_detail_level);
+  if (settings != now)
+    say("%s", (settings = now).c_str());
+#endif
 }
 #endif
 
@@ -508,7 +520,7 @@ static void read_settings() {
   args = {"descent3"};
 #ifdef D3_PLAY
   // d3play.txt is for tests: it can add to these and change them
-  const std::string tmp = dir + "/tmp";
+  const std::string own = d3_host_own_dir(), tmp = own + "/tmp";
   for (const char *a : {"-additionaldir", dir.c_str(), "-tempdir", tmp.c_str(), "-nointro", "-nonetwork",
                         "-nomousegrab", "-windowed", "-Width", "400", "-Height", "240"})
     args.push_back(a);
@@ -516,6 +528,8 @@ static void read_settings() {
   for (const char *a : {"/sd/apps/com.annejan.descent3", "/int/apps/com.annejan.descent3"})
     if (access((std::string(a) + "/" PRIMARY_HOG).c_str(), R_OK) == 0)
       args.push_back("-additionaldir"), args.push_back(a);
+  if (own != dir)
+    args.push_back("-additionaldir"), args.push_back(own);
   for (const auto &[name, value] : {std::pair{"D3_STEP_MS", "0"}, {"D3_DRAW", "5"}, {"D3_SHOW", "1"}, {"D3_MIX", "1"}})
     setenv(name, value, 1);
 #ifdef D3_RELEASE

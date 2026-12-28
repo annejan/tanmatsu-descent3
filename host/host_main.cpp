@@ -30,6 +30,7 @@ void shim_log_line(const char *line);
 
 extern "C" {
 const char *d3_host_dir(void) { return dir; }
+const char *d3_host_own_dir(void) { return dir; }
 int64_t d3_host_us(void) {
   timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -209,6 +210,11 @@ extern "C" void d3_host_show_sized(const uint16_t *p, int w, int h) { // the pan
 extern "C" void d3_keys_picture(const char *path) {
   if (const uint16_t *p = shown)
     save_picture(p, panel_w, panel_h, path);
+}
+extern "C" void d3_keys_again(void) { // tools/again.sh starts the program again while keytest/next.txt is there
+  d3_host_log("this start ends");
+  fflush(nullptr);
+  _exit(0);
 }
 void shim_show_picture(const char *name) {
   char path[300];

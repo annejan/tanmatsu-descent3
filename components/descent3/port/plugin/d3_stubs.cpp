@@ -77,7 +77,7 @@ bool SDL_PollEvent(SDL_Event *) { return false; }
 // D3_USER=<folder>: pilots, settings and saves of a test, away from the player's own
 char *SDL_GetPrefPath(const char *, const char *) {
   const char *test = getenv("D3_USER");
-  const std::string dir = test ? test : std::string(d3_host_dir()) + "/user";
+  const std::string dir = test ? test : std::string(d3_host_own_dir()) + "/user";
   mkdir(dir.c_str(), 0777);
   return strdup((dir + "/").c_str());
 }

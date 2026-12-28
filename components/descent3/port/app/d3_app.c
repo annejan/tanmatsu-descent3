@@ -21,6 +21,7 @@
 #include "d3_tanmatsu.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -38,7 +39,11 @@ static const char TAG[] = "d3";
 
 // The PC build used 76 KB, while a level loads.
 #define STACK_PSRAM     (256 * 1024)
+#ifdef D3_KEYS_TEST
+#define DEFAULT_LIMIT_S 840  // above LIMIT_S of d3_keys.c, which ends a test that goes wrong but still runs
+#else
 #define DEFAULT_LIMIT_S 420
+#endif
 #define QUIT_TIMEOUT_US 10000000
 
 #ifdef D3_PLAY
@@ -54,6 +59,9 @@ static esp_timer_handle_t guard;
 // ---- What the engine asks for ----
 const char* d3_host_dir(void) {
     return D3_GAME_DIR;
+}
+const char* d3_host_own_dir(void) {
+    return D3_OWN_DIR;
 }
 int* d3_errno(void) {
     return &errno;
@@ -107,7 +115,7 @@ void d3_host_profile(bool on) {
         tpk_profiler_start(game_task, 0);
     } else if (profiling) {
         profiling = false;
-        tpk_profiler_stop(D3_GAME_DIR "/d3-profile.bin");
+        tpk_profiler_stop(D3_OWN_DIR "/d3-profile.bin");
         ESP_LOGI(TAG, "Profile saved: d3-profile.bin");
     }
 }
@@ -166,6 +174,9 @@ unsigned d3_keys_pictures(void) {
     tpk_display_get_stats(&t);
     return (unsigned)t.presented;
 }
+void d3_keys_again(void) {
+    d3_tanmatsu_again();
+}
 void d3_keys_picture(const char* path) {
     if (shown != NULL) {
         tpk_display_dump_picture(path, shown, shown_w, shown_h, 0, false);
@@ -212,7 +223,7 @@ bool d3_host_picture_busy(const uint16_t* rgb565) {
 }
 void d3_host_picture(const uint16_t* rgb565, int w, int h, int number) {
     char path[64];
-    snprintf(path, sizeof(path), D3_GAME_DIR "/pic%05d.565", number);
+    snprintf(path, sizeof(path), D3_OWN_DIR "/pic%05d.565", number);
     tpk_display_dump_picture(path, rgb565, w, h, 0, false);
 }
 
@@ -328,7 +339,7 @@ static bool files_there(char* error, size_t error_size) {
             return false;
         }
     }
-    static const char* const dirs[] = {D3_APP_DIRS, D3_GAME_DIR};
+    static const char* const dirs[] = {D3_APP_DIRS, D3_OWN_DIR};
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         snprintf(path, sizeof(path), "%s/" D3_LIBRARY, dirs[i]);
         if (access(path, R_OK) == 0) {
@@ -344,8 +355,9 @@ static void game_main(void* arg) {
     (void)arg;
     game_task = xTaskGetCurrentTaskHandle();
     mkdir(D3_GAME_DIR, 0777);
-    mkdir(D3_GAME_DIR "/tmp", 0777);
-    mkdir(D3_GAME_DIR "/user", 0777);
+    mkdir(D3_OWN_DIR, 0777);
+    mkdir(D3_OWN_DIR "/tmp", 0777);
+    mkdir(D3_OWN_DIR "/user", 0777);
     // The card folder comes as one .tgz (tools/cardfolder.py)
     const int64_t t0       = esp_timer_get_time();
     const int     unpacked = d3_unpack_archives(D3_GAME_DIR, unpack_progress);
@@ -418,8 +430,12 @@ void d3_tanmatsu_start(void) {
 }
 
 // ---- The end ----
+static bool again;  // this app starts again, not the launcher
 static void restart_now(void* arg) {
     (void)arg;
+    if (again) {
+        esp_restart();
+    }
     bsp_device_restart_to_launcher();
 }
 
@@ -456,11 +472,18 @@ void d3_tanmatsu_quit(void) {
     }
     tpk_sdlog_flush();
     tpk_sdlog_stop();
-    bsp_device_restart_to_launcher();
+    restart_now(NULL);
     for (;;) {
         vTaskDelay(portMAX_DELAY);
     }
 }
+#ifdef D3_KEYS_TEST
+void d3_tanmatsu_again(void) {
+    ESP_LOGI(TAG, "This app starts again");
+    again = true;
+    d3_tanmatsu_quit();
+}
+#endif
 
 void __wrap_exit(int status) {
     ESP_LOGI(TAG, "exit(%d)", status);
@@ -491,7 +514,7 @@ void d3_autotest_guard(void) {
 
 void d3_autotest_load(void) {
     int   seconds = DEFAULT_LIMIT_S;
-    FILE* f       = fopen(D3_GAME_DIR "/autotest.txt", "r");
+    FILE* f       = fopen(D3_OWN_DIR "/autotest.txt", "r");
     if (f != NULL) {
         int n = 0;
         if (fscanf(f, "%d", &n) == 1 && n >= 30 && n <= 1800) {

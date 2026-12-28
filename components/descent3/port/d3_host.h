@@ -18,6 +18,7 @@ typedef struct {
 } d3_host_memory_t;
 
 const char* d3_host_dir(void);          // the game's folder, absolute
+const char* d3_host_own_dir(void);      // where the app writes: the same folder, but not in a test (d3_tanmatsu.h)
 int64_t     d3_host_us(void);           // time since the start
 void        d3_host_sleep_ms(int ms);
 void        d3_host_log(const char* line);

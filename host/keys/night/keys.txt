@@ -1,0 +1,180 @@
+# The test of 0.1.2, start 1 of 2: changes settings in flight by the pad, then the app starts again by itself
+until the only one @150
+until Playing MenuMain @20
+wait 4000
+note main menu
+tap 31
+wait 2500
+pic first-missions
+mark
+tap 1c
+wait 5000
+leave 1 stores: models @120
+until view 1 @60
+wait 1500
+type burgergod
+wait 1000
+settings
+note first in level 1
+# sound: music and effects down
+pad 200
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 1000
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pic first-sound
+pad 2
+wait 600
+wait 2500
+settings
+# detail: the terrain and the render depth down
+pad 200
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 2000
+wait 600
+pad 4000
+wait 600
+pic first-detail
+pad 2
+wait 600
+wait 2500
+settings
+# video: brightness down, OK
+pad 200
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+pad 4000
+wait 600
+pad 8000
+wait 600
+pad 8000
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 600
+wait 800
+pic first-gamma
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 4000
+wait 600
+pad 2000
+wait 600
+pad 4000
+wait 600
+pad 8000
+wait 600
+pad 1
+wait 600
+wait 800
+pad 2
+wait 600
+wait 2500
+settings
+pad 200
+wait 900
+pad 2000
+wait 900
+pad 2000
+wait 900
+pad 2000
+wait 900
+pad 1
+wait 900
+wait 1500
+pic first-page1-video
+pad 2000
+wait 700
+pad 1
+wait 700
+wait 1000
+pic first-page2-detail
+pad 2000
+wait 700
+pad 1
+wait 700
+wait 1000
+pic first-page3-sound
+pad 2000
+wait 700
+pad 1
+wait 700
+wait 1000
+pic first-page4-general
+pad 2000
+wait 700
+pad 1
+wait 700
+wait 1000
+pic first-page5-hud
+pad 2
+wait 600
+wait 2500
+settings
+file user/.Descent3Registry
+note first start done
+pad off
+again

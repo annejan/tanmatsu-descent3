@@ -54,7 +54,7 @@ static esp_err_t mount_sd_card(void) {
 }
 
 void app_main(void) {
-#ifndef D3_PLAY
+#if !defined(D3_PLAY) || defined(D3_KEYS_TEST)
     d3_autotest_guard();
 #endif
     // A watchdog reset can come without a record: that run is over too.
@@ -87,10 +87,11 @@ void app_main(void) {
     }
 
     mkdir(D3_GAME_DIR, 0777);
+    mkdir(D3_OWN_DIR, 0777);
     // No serial console on the Tanmatsu: the log goes to the card. Two older ones stay.
-    remove(D3_GAME_DIR "/d3-log.old2.txt");
-    rename(D3_GAME_DIR "/d3-log.old.txt", D3_GAME_DIR "/d3-log.old2.txt");
-    tpk_sdlog_start(D3_GAME_DIR "/d3-log.txt", D3_GAME_DIR "/d3-log.old.txt");
+    remove(D3_OWN_DIR "/d3-log.old2.txt");
+    rename(D3_OWN_DIR "/d3-log.old.txt", D3_OWN_DIR "/d3-log.old2.txt");
+    tpk_sdlog_start(D3_OWN_DIR "/d3-log.txt", D3_OWN_DIR "/d3-log.old.txt");
 
     // The build stamp changes at every link: it names the build of this log.
     const esp_app_desc_t* app = esp_app_get_description();
@@ -110,7 +111,7 @@ void app_main(void) {
         return;
     }
 
-#ifndef D3_PLAY
+#if !defined(D3_PLAY) || defined(D3_KEYS_TEST)
     d3_autotest_load();
 #endif
     d3_screen_show("Loading the engine...", D3_FOOTER);

@@ -142,7 +142,7 @@ static bool load(load_job_t* job) {
 
 static void load_task(void* arg) {
     load_job_t* job = arg;
-#ifdef D3_RELEASE
+#if defined(D3_RELEASE) && !defined(D3_KEYS_TEST)
     // The app's own folder first. What is there and belongs to another build must not hide the right one.
     static const char* const dirs[] = {D3_APP_DIRS};
     const char* const        given  = job->path;

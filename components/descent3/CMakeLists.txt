@@ -42,10 +42,9 @@ if(D3_PLAY)
         set_source_files_properties(port/play/d3_sound.c PROPERTIES COMPILE_DEFINITIONS D3_TEST_VOLUME=${D3_TEST_VOLUME})
     endif()
     if(D3_KEYS_TEST)
-        set_source_files_properties(port/play/d3_keys.c port/play/d3_input.c port/play/d3_refresh.c port/app/d3_app.c
-                                    port/plugin/d3_main.cpp
-                                    PROPERTIES COMPILE_DEFINITIONS D3_KEYS_TEST=1)
-        set_property(SOURCE port/play/d3_sound.c APPEND PROPERTY COMPILE_DEFINITIONS D3_KEYS_TEST=1)
+        # Public: main/ writes the log to the test's folder too
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_KEYS_TEST=1)
+        set_source_files_properties(port/plugin/d3_main.cpp PROPERTIES COMPILE_DEFINITIONS D3_KEYS_TEST=1)
     endif()
     target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_PLAY=1 $<$<BOOL:${D3_RELEASE}>:D3_RELEASE=1>)
 endif()
