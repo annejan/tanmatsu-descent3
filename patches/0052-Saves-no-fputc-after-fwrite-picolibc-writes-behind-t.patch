@@ -1,0 +1,178 @@
+From dc5853f1f957ee65a4a894d5e236b6454fd7eda6 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 02:10:21 +0100
+Subject: [PATCH] Saves: no fputc() after fwrite() (picolibc writes behind the
+ buffer), and a save cannot cost the older one
+
+---
+ Descent3/gamesave.cpp | 78 +++++++++++++++++++++++++++++++++++++++----
+ Descent3/gamesave.h   |  2 ++
+ Descent3/menu.cpp     |  1 +
+ cfile/cfile.cpp       | 11 ++++--
+ 4 files changed, 83 insertions(+), 9 deletions(-)
+
+diff --git a/Descent3/gamesave.cpp b/Descent3/gamesave.cpp
+index dfce4f1..6566adc 100644
+--- a/Descent3/gamesave.cpp
++++ b/Descent3/gamesave.cpp
+@@ -266,6 +266,7 @@
+ #include <cstring>
+ #include <filesystem>
+ #include <sstream>
++#include <vector>
+ 
+ #include "gamesave.h"
+ #include "descent.h"
+@@ -712,14 +713,80 @@ bool LoadCurrentSaveGame() {
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ 
+-bool SaveGameState(const std::filesystem::path &pathname, const char *description) {
+-  CFILE *fp;
+-  char buf[GAMESAVE_DESCLEN + 1];
+-  int16_t pending_music_region;
++static bool WriteGameState(CFILE *fp, const std::filesystem::path &pathname, const char *description);
++
++// A save must not cost the older one, whatever happens while it is written: no space, a crash, no power. It is written as
++// NAME.new, with a mark at its end, then copied to NAME. No rename: on a FAT card a power cut in one can leave two names for
++// the same bytes. RecoverSaves() ends a copy that was cut off.
++static const char SAVE_END[8] = {'D', '3', 'S', 'A', 'V', 'E', 'O', 'K'};
++
++// 1: copied; 0: could not be written; -1: the mark at the end is not there
++static int copy_whole_save(const std::filesystem::path &from, const std::filesystem::path &to) {
++  FILE *in = fopen(PATH_TO_CSTR(from), "rb");
++  if (!in)
++    return -1;
++  char mark[sizeof(SAVE_END)] = {};
++  if (fseek(in, -(long)sizeof(mark), SEEK_END) || fread(mark, 1, sizeof(mark), in) != sizeof(mark) ||
++      memcmp(mark, SAVE_END, sizeof(mark)) || fseek(in, 0, SEEK_SET)) {
++    fclose(in);
++    return -1;
++  }
++  FILE *out = fopen(PATH_TO_CSTR(to), "wb");
++  bool ok = out != nullptr;
++  if (out) {
++    std::vector<char> block(32 * 1024);
++    size_t n;
++    while (ok && (n = fread(block.data(), 1, block.size(), in)) > 0)
++      ok = fwrite(block.data(), 1, n, out) == n;
++    ok = !ferror(in) && ok;
++    ok = !fclose(out) && ok;
++  }
++  fclose(in);
++  return ok;
++}
++
++void RecoverSaves() {
++  std::error_code ec;
++  std::vector<std::filesystem::path> news;
++  for (const auto &e : std::filesystem::directory_iterator(cf_GetWritableBaseDirectory() / "savegame", ec))
++    if (e.path().extension() == ".new")
++      news.push_back(e.path());
++  for (const auto &from : news) {
++    std::filesystem::path to = from;
++    to.replace_extension();
++    const int done = copy_whole_save(from, to);
++    LOG_WARNING.printf("A save was cut off: %s, %s", PATH_TO_CSTR(to),
++                       done > 0 ? "ended now" : done ? "the older one stays" : "it cannot be written");
++    if (done)
++      std::filesystem::remove(from, ec);
++  }
++}
+ 
+-  fp = cfopen(pathname, "wb");
++bool SaveGameState(const std::filesystem::path &pathname, const char *description) {
++  std::filesystem::path name = pathname;
++  name += ".new";
++  CFILE *fp = cfopen(name, "wb");
+   if (!fp)
+     return false;
++  bool written = false;
++  try {
++    written = WriteGameState(fp, pathname, description);
++    cf_WriteBytes((const uint8_t *)SAVE_END, sizeof(SAVE_END), fp);
++  } catch (cfile_error) {
++    written = false;
++  }
++  cfclose(fp);
++  const bool ok = written && copy_whole_save(name, pathname) > 0;
++  if (ok || !written) { // else the new file is whole and the old one perhaps not: RecoverSaves() tries again
++    std::error_code ec;
++    std::filesystem::remove(name, ec);
++  }
++  return ok;
++}
++
++static bool WriteGameState(CFILE *fp, const std::filesystem::path &pathname, const char *description) {
++  char buf[GAMESAVE_DESCLEN + 1];
++  int16_t pending_music_region;
+ 
+   // Delete the old games restored count.
+   std::filesystem::path countpath = pathname;
+@@ -814,7 +881,6 @@ bool SaveGameState(const std::filesystem::path &pathname, const char *descriptio
+ 
+   // end
+   END_VERIFY_SAVEFILE(fp, "Total save");
+-  cfclose(fp);
+ 
+   return true;
+ }
+diff --git a/Descent3/gamesave.h b/Descent3/gamesave.h
+index ff7c29a..0d4b496 100644
+--- a/Descent3/gamesave.h
++++ b/Descent3/gamesave.h
+@@ -258,6 +258,8 @@ void SGSMatcens(CFILE *fp);
+  * @param description description
+  * @return true on success
+  */
++// Ends the saves that were cut off, once at the start
++void RecoverSaves();
+ bool SaveGameState(const std::filesystem::path &pathname, const char *description);
+ 
+ /**
+diff --git a/Descent3/menu.cpp b/Descent3/menu.cpp
+index 53f715b..4ed9aa4 100644
+--- a/Descent3/menu.cpp
++++ b/Descent3/menu.cpp
+@@ -755,6 +755,7 @@ int MainMenu() {
+   // Only check for pilot arg first time, not every tme
+   static bool first_time = true;
+   if (first_time) {
++    RecoverSaves();
+     int pilotarg = FindArg("+name");
+     if (!pilotarg) {
+       pilotarg = FindArg("-pilot");
+diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
+index 9218a45..ec4c67c 100644
+--- a/cfile/cfile.cpp
++++ b/cfile/cfile.cpp
+@@ -1000,10 +1000,13 @@ int cf_WriteString(CFILE *cfp, const char *buf) {
+ // Just like stdio fprintf(), except works on a CFILE
+ int cfprintf(CFILE *cfp, const char *format, ...) {
+   va_list args;
+-  int count;
++  char text[1024];
+   va_start(args, format);
+-  count = vfprintf(cfp->file, format, args);
++  int count = vsnprintf(text, sizeof(text), format, args);
+   va_end(args);
++  if (count >= (int)sizeof(text))
++    count = sizeof(text) - 1;
++  fwrite(text, 1, count, cfp->file); // not vfprintf(): see cf_WriteByte()
+   cfp->position += count + 1; // count doesn't include terminator
+   return count;
+ }
+@@ -1028,7 +1031,9 @@ void cf_WriteShort(CFILE *cfp, int16_t s) {
+ // Write a byte (8 bits).
+ // Throws an exception of type (cfile_error *) if the OS returns an error on write
+ void cf_WriteByte(CFILE *cfp, int8_t b) {
+-  if (fputc(b, cfp->file) == EOF)
++  // Not fputc(). In picolibc (ESP-IDF 6) fwrite() can leave a full buffer, and fputc() then writes one byte behind it: into
++  // the head of the next block of the heap. Saves crashed the badge in the levels where the lengths came out so.
++  if (fwrite(&b, 1, 1, cfp->file) != 1)
+     ThrowCFileError(CFE_WRITING, cfp, strerror(errno));
+   cfp->position++;
+   // If text file & writing newline, increment again for LF
+-- 
+2.98.0
+

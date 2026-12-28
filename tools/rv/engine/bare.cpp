@@ -174,6 +174,23 @@ void _exit(int code) {
   call(0, code);
   __builtin_unreachable();
 }
+#ifdef BARE_CHECK // the simulator's own heap, which checks every access (rvsim.c)
+void *malloc(size_t n) { return (void *)call(117, n, 16); }
+void free(void *p) { call(118, (long)p); }
+void *calloc(size_t a, size_t b) { return memset(malloc(a * b), 0, a * b); }
+void *aligned_alloc(size_t align, size_t n) { return (void *)call(117, n, align); }
+void *memalign(size_t align, size_t n) { return aligned_alloc(align, n); }
+int posix_memalign(void **p, size_t align, size_t n) { return *p = aligned_alloc(align, n), 0; }
+void *realloc(void *p, size_t n) {
+  void *q = malloc(n);
+  if (p) {
+    const size_t old = call(119, (long)p);
+    memcpy(q, p, old < n ? old : n);
+    free(p);
+  }
+  return q;
+}
+#endif
 void *__real_malloc(size_t);
 void *__wrap_malloc(size_t n) {
   void *p = __real_malloc(n ? n : 1);
@@ -220,7 +237,7 @@ void d3_host_exit(int code) { _exit(code); }
 
 #ifdef BARE_PLUGIN // the engine is d3play.plg, linked against this program by plugin/link_plugin.py as against the app
 #include "d3_plugin_head.h"
-__attribute__((aligned(128))) uint8_t d3_plugin_area[BARE_PLUGIN * 1024];
+__attribute__((aligned(128), section(".bss.plugin_area"))) uint8_t d3_plugin_area[BARE_PLUGIN * 1024];
 static const d3_plugin_head_t &head = *(const d3_plugin_head_t *)d3_plugin_area;
 static bool load(uint32_t from, void *to, uint32_t size) {
   const int f = open("d3play.plg", 0);
@@ -233,6 +250,8 @@ int bare_plugin(void) {
   d3_plugin_head_t h;
   if (!load(0, &h, sizeof h) || h.magic != D3_PLUGIN_MAGIC || h.link_address != (uint32_t)d3_plugin_area)
     return call(2, (long)"no plugin of this program"), 1;
+  extern char bare_guard[], bare_guard_end[];
+  call(120, (long)bare_guard, (long)bare_guard_end);
   if (!load(0, d3_plugin_area, h.file_end - h.link_address))
     return 1;
   for (const d3_plugin_func_t *c = head.ctors; c < head.ctors_end; c++)

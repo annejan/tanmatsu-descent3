@@ -22,6 +22,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -57,7 +58,41 @@ static uint32_t pc;
 static uint32_t inner_from, inner_to;  // internal memory: a miss of the first cache ends there
 static uint64_t inner_miss;
 static inline void part_count(int what);
+// ---- A heap that is checked (tools/rv/play.sh with CHECK=1) ----
+// Blocks are never given out twice, and stand apart: every access outside a block, or to a freed one, is reported with
+// the code addresses on the stack. It sees the 32-bit code itself, which a sanitizer on the PC does not.
+#define HEAP_BASE 0x40000000u
+#define HEAP_SIZE 0x70000000u
+static uint8_t *heap, *state;  // of each byte: 0 never given out, 1 in use, 2 freed
+static uint32_t heap_top = 64, guard_from, guard_to;
+static void wrong(const char* what, uint32_t a, unsigned n);
+static uint32_t heap_malloc(uint32_t n, uint32_t align) {
+    if (!heap) {
+        heap  = mmap(0, HEAP_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        state = mmap(0, HEAP_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    }
+    if (align < 16) align = 16;
+    const uint32_t p = (heap_top + 64 + align - 1) & ~(align - 1);
+    if (p + n + 64 > HEAP_SIZE) { fprintf(stderr, "the checked heap is full\n"); exit(2); }
+    memcpy(heap + p - 4, &n, 4);
+    memset(state + p, 1, n);
+    memset(heap + p, 0xa5, n);
+    heap_top = p + n + 64;
+    return HEAP_BASE + p;
+}
+static uint32_t heap_size(uint32_t a) { uint32_t n; memcpy(&n, heap + (a - HEAP_BASE) - 4, 4); return n; }
+static void heap_free(uint32_t a) {
+    if (!a) return;
+    if (a - HEAP_BASE >= heap_top || state[a - HEAP_BASE] != 1) { if (heap_size(a)) wrong("free of what is not in use", a, 0); return; }
+    memset(state + (a - HEAP_BASE), 2, heap_size(a));
+}
 static void* at(uint32_t a, unsigned n, int write) {
+    if (a - HEAP_BASE < heap_top) {
+        const uint8_t* s = state + (a - HEAP_BASE);
+        if (s[0] != 1 || (write && s[n - 1] != 1)) wrong(write ? "WRITE" : "read", a, n);
+        return heap + (a - HEAP_BASE);
+    }
+    if (write && a - guard_from < guard_to - guard_from) wrong("WRITE behind the plugin's memory", a, n);
     if (counting) {
         if (write) ++mem_writes; else ++mem_reads;
         if (!touch(l1, 512, 2, a >> 6)) {
@@ -287,20 +322,29 @@ static void by_function(const uint8_t* elf) {
 }
 
 // The files of the whole engine (tools/rv/engine): picolibc's flags to the PC's
+// Memory for a file's bytes or a name
+static void* host(uint32_t a, uint32_t n, int write) {
+    if (a - HEAP_BASE < heap_top) {
+        if (n && write) at(a, 1, 1), at(a + n - 1, 1, 1);
+        return heap + (a - HEAP_BASE);
+    }
+    return ram + (a - RAM_BASE);
+}
+
 static uint32_t engine(int n, uint32_t a, uint32_t b, uint32_t c) {
-    char* p = (char*)ram + (a - RAM_BASE);
+    char* p = host(a, 0, 0);
     static DIR* dirs[64];
     switch (n) {
         case 100: return open(p, (b & 3) | (b & 0x40 ? O_CREAT : 0) | (b & 0x200 ? O_TRUNC : 0) | (b & 0x400 ? O_APPEND : 0), 0644);
         case 101: return close(a);
-        case 102: return read(a, ram + (b - RAM_BASE), c);
-        case 103: return write(a, ram + (b - RAM_BASE), c);
+        case 102: return read(a, host(b, c, 1), c);
+        case 103: return write(a, host(b, c, 0), c);
         case 104: return lseek(a, (int32_t)b, c);
         case 105: {
             struct stat s;
             if (stat(p, &s)) return -1;
             const uint32_t v[2] = {s.st_mode, (uint32_t)s.st_size};
-            memcpy(ram + (b - RAM_BASE), v, 8);
+            memcpy(host(b, 8, 1), v, 8);
             return 0;
         }
         case 106: return remove(p);
@@ -312,12 +356,12 @@ static uint32_t engine(int n, uint32_t a, uint32_t b, uint32_t c) {
         case 109: {
             struct dirent* e = readdir(dirs[a]);
             if (!e) return 0;
-            snprintf((char*)ram + (b - RAM_BASE), 256, "%s", e->d_name);
+            snprintf(host(b, 1, 1), 256, "%s", e->d_name);
             return 1;
         }
         case 110: closedir(dirs[a]); dirs[a] = 0; return 0;
         case 111: return getcwd(p, 256) ? 0 : -1;
-        case 115: return rename(p, (char*)ram + (b - RAM_BASE));
+        case 115: return rename(p, host(b, 0, 0));
     }
     return -1;
 }
@@ -325,6 +369,24 @@ static uint32_t engine(int n, uint32_t a, uint32_t b, uint32_t c) {
 // Where does a run stand that does not come to an end? timeout(1) sends SIGTERM: one try prints where.
 static volatile sig_atomic_t asked;
 static void on_term(int n) { (void)n; asked = 1; }
+
+static void wrong(const char* what, uint32_t a, unsigned n) {
+    static uint32_t seen_pc[64]; static unsigned k;
+    for (unsigned j = 0; j < k; j++) if (seen_pc[j] == pc) return;
+    if (k == 64) return;
+    seen_pc[k++] = pc;
+    uint32_t b = a - HEAP_BASE, up = 0, size = 0;  // the block before it
+    if (b < heap_top) { while (up < 4096 && up < b && !state[b - up]) up++; }
+    if (b < heap_top && state[b - up]) { uint32_t c = b - up; while (c && state[c] == state[b - up]) c--; size = heap_size(HEAP_BASE + c + 1); }
+    fprintf(stderr, "HEAP %s of %u at %08x (state %d, %u after a block of %u) pc %08x ra %08x:", what, n, a,
+            b < heap_top ? state[b] : -1, up, size, pc, x[1]);
+    const uint32_t end = RAM_BASE + RAM_SIZE - 4;
+    for (uint32_t t = x[2], m = 0; t < end && t < x[2] + 4096 && m < 24; t += 4) {
+        uint32_t v; memcpy(&v, ram + (t - RAM_BASE), 4);
+        if (v - RAM_BASE < 0x1000000 && v % 2 == 0) fprintf(stderr, " %08x", v), m++;
+    }
+    fprintf(stderr, "\n");
+}
 
 int main(int argc, char** argv) {
     ram = calloc(1, RAM_SIZE);
@@ -496,6 +558,10 @@ int main(int argc, char** argv) {
                         }
                         fclose(g); break;
                     }
+                    case 117: x[10] = heap_malloc(x[10], x[11]); break;
+                    case 118: heap_free(x[10]); break;
+                    case 119: x[10] = heap_size(x[10]); break;
+                    case 120: guard_from = x[10], guard_to = x[11]; break;
                     case 114: counting = 0; by_function(elf); break;
                     default:
                         if (x[10] && RAM_SIZE > 0x04000000u) {  // ends with an error: the stack's code addresses
