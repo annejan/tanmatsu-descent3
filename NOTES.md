@@ -507,8 +507,8 @@ starts and is read whole (624 kB for one in level 1). It is no tick of the game 
 that replay was 378 ms, but the longest ones there are the measuring build's own pictures on the card.
 Now the mixer also runs inside the picture: after each texture that is read again and between pieces of 64 kB of a long sample
 (patch 0054, `d3_mix_more()`). On the PC with a card made slow (`D3_SLOW_US=4000`), the same flight went from 5 gaps with about 500 ms
-of silence to none or one of 11 ms. With fixed steps the sound in levels 1 and 8 is the same, number for number. Not yet measured on the
-badge: the variant logs `gap at … for …` and `long: …`. A level's load and the start of the app keep their silence.
+of silence to none or one of 11 ms. With fixed steps the sound in levels 1 and 8 is the same, number for number. The
+variant logs `gap at … for …` and `long: …`; the badge's result is below. A level's load and the start of the app keep their silence.
 
 ### Plan of the next slot: a large level ends on the badge
 
@@ -522,6 +522,27 @@ more difference now: at `level end` its engine sets the game state that a level'
 5. At most 5 gaps in the sound for both flights together. The run at 13:08 had 8 in level 1 alone, so it missed this. The bar
    stays. Gaps at the test's own pictures (`keys: pic`, one read or write of the card each) are counted apart.
 6. The untouched release files come to the main menu in at most 95 s; the owner's files and the play build are as before.
+
+**Result, 14:55 to 15:14** (commit 8d08dc3, files in `work/slot6`; `play10` is the variant, `play9` the release)
+
+- **Point 2 failed on speed: level 8 ran at 12.5 pictures a second in the first 33 s and 16.1 in the next 32 s**, where 18 were asked. The game's
+  objects took 26 to 38 ms of each picture there, against 7 in level 1. Flights in level 8 by the measuring build gave 20, in another
+  place and without the snow outside. The cause in the objects part is not looked into. Level 9 ran at 17.4.
+- Points 1, 3, 4 and 6 are met. One run of 553 s with no crash and no missed step. Level 8 was ended by the test's game state, not by playing
+  its goals: results, the page and eight steps further, then level 9. The energy after the load was the saved 93. The pictures of the pages
+  that were fetched (0 to 5 and 8) are complete.
+- **Memory:** the lowest PSRAM of the run was 3.9 MB, while the saved game of level 8 loaded. Lowest at the results 4.7 MB, at the pages 5.7 MB
+  or more, on the way to level 9 5.9 MB, in level 9 7.8 MB.
+- **Sound, point 5 is met:** none in the two scripted flights themselves (17 s in level 1, 62 s in level 8). Counted from each level's first
+  picture there are 4: 337 ms in level 1, and 299, 70 and 255 ms in the first 10 s of level 8. All four are pictures of 130 to 570 ms with 68 to
+  221 ms of card reads. In three of them 149 to 281 ms went to other work, where no top-up comes. Two more (397 and 163 ms) are
+  the test's own pictures on the card. Level 9, outside the bar, had 326 ms before its flight, and 185 and 163 ms in it: there the
+  objects part took 195 ms in one go beside 720 and 864 kB of reads. Opening the save or the load menu gives one of 150 to 190 ms.
+  This flight of level 1 is shorter than that of 13:08, so the two counts do not compare.
+- **Times:** main menu 94.3 s after the start (release); level 1 24 s; level 8 from the page about 36 s; the saved game of level 8 46 s; level 9
+  27 s; saving in level 8 about 7 s, without sound.
+- The release `play9` is installed as `com.annejan.descent3.play`, revision 4, with its two files in `/sd/apps/com.annejan.descent3`. It takes its
+  engine from there; the older `d3.plg` and `d3play.plg` in `/sd/descent3` are not used by it.
 
 ## Release, begun on 2026-12-28
 
