@@ -18,11 +18,12 @@ set_property(TARGET ${exe} APPEND PROPERTY LINK_DEPENDS ${externs})
 target_link_options(${exe} PRIVATE "-Wl,@${externs}")
 get_filename_component(tool_dir ${CMAKE_C_COMPILER} DIRECTORY)
 set(out ${CMAKE_BINARY_DIR}/d3.plg)
+get_property(overlays GLOBAL PROPERTY D3_PLUGIN_OVERLAYS)  # the levels' scripts of the play build, one in memory at a time
 add_custom_command(OUTPUT ${out}
     COMMAND ${python} ${plugin_dir}/link_plugin.py --name d3 --app $<TARGET_FILE:${exe}>
         --lib $<TARGET_FILE:d3_engine> --head $<TARGET_OBJECTS:d3_plugin_head>
         --lds ${plugin_dir}/plugin.ld --out ${out} --cc ${CMAKE_C_COMPILER}
-        --nm ${tool_dir}/riscv32-esp-elf-nm --objcopy ${tool_dir}/riscv32-esp-elf-objcopy
+        --nm ${tool_dir}/riscv32-esp-elf-nm --objcopy ${tool_dir}/riscv32-esp-elf-objcopy ${overlays}
     DEPENDS ${exe} d3_engine d3_plugin_head ${plugin_dir}/link_plugin.py ${plugin_dir}/plugin.ld
     COMMENT "Linking the engine plugin"
     VERBATIM)

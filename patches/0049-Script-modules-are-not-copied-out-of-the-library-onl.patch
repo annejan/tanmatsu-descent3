@@ -1,0 +1,27 @@
+From b5c17674d29791333c3729e2f825031425531066 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 01:10:41 +0100
+Subject: [PATCH] Script modules are not copied out of the library: only their
+ names count
+
+---
+ Descent3/OsirisLoadandBind.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Descent3/OsirisLoadandBind.cpp b/Descent3/OsirisLoadandBind.cpp
+index 0d20daf..130aa80 100644
+--- a/Descent3/OsirisLoadandBind.cpp
++++ b/Descent3/OsirisLoadandBind.cpp
+@@ -3100,7 +3100,9 @@ int Osiris_ExtractScriptsFromHog(int library_handle, bool is_mission_hog) {
+           // Check if we already extracted script earlier from newer HOGs
+           if (OSIRIS_Extracted_scripts.count(temp_realname) == 0) {
+             // extract it out
++#ifndef D3_BADGE // the scripts are in the program: only their names count (d3_static_module())
+             cf_CopyFile(temp_filename, filename);
++#endif
+             tExtractedScriptInfo t;
+             if (is_mission_hog) {
+               t.flags = OESF_MISSION;
+-- 
+2.98.0
+

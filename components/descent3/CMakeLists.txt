@@ -80,3 +80,7 @@ add_custom_target(d3_plugin_externs DEPENDS ${externs})
 # For the main project's CMakeLists.txt
 set_property(GLOBAL PROPERTY D3_PLUGIN_EXTERNS ${externs})
 set_property(GLOBAL PROPERTY D3_PLUGIN_DIR ${HERE}/plugin)
+if(D3_PLAY)
+    list(TRANSFORM D3_LEVEL_SCRIPTS PREPEND "--overlay=" OUTPUT_VARIABLE overlays)
+    set_property(GLOBAL PROPERTY D3_PLUGIN_OVERLAYS ${overlays} --overlay-kb=96)
+endif()

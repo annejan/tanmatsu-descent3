@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
@@ -215,6 +216,60 @@ void d3_host_show(const uint16_t *) {}
 bool d3_host_picture_busy(const uint16_t *) { return false; }
 void d3_host_picture(const uint16_t *, int, int, int) {}
 void d3_host_exit(int code) { _exit(code); }
+
+#ifdef BARE_PLUGIN // the engine is d3play.plg, linked against this program by plugin/link_plugin.py as against the app
+#include "d3_plugin_head.h"
+__attribute__((aligned(128))) uint8_t d3_plugin_area[BARE_PLUGIN * 1024];
+static const d3_plugin_head_t &head = *(const d3_plugin_head_t *)d3_plugin_area;
+static bool load(uint32_t from, void *to, uint32_t size) {
+  const int f = open("d3play.plg", 0);
+  const bool ok = lseek(f, from, SEEK_SET) == (off_t)from && read(f, to, size) == (ssize_t)size;
+  close(f);
+  return ok;
+}
+#define d3_engine_main bare_plugin // the engine's own name is the plugin's
+int bare_plugin(void) {
+  d3_plugin_head_t h;
+  if (!load(0, &h, sizeof h) || h.magic != D3_PLUGIN_MAGIC || h.link_address != (uint32_t)d3_plugin_area)
+    return call(2, (long)"no plugin of this program"), 1;
+  if (!load(0, d3_plugin_area, h.file_end - h.link_address))
+    return 1;
+  for (const d3_plugin_func_t *c = head.ctors; c < head.ctors_end; c++)
+    (*c)();
+  return head.entry();
+}
+bool d3_host_overlay(const char *name, void **at) {
+  for (uint32_t i = 0; i < head.overlay_count; i++) {
+    d3_plugin_overlay_t o;
+    load(head.overlay_table + i * sizeof o, &o, sizeof o);
+    if (!strcasecmp(o.name, name)) {
+      // What a script that is gone leaves behind must not work by luck
+      memset((void *)head.overlay_at, 0, d3_plugin_area + sizeof d3_plugin_area - (uint8_t *)head.overlay_at);
+      call(2, (long)"overlay"), call(2, (long)name);
+      *at = (void *)head.overlay_at;
+      return load(o.offset, *at, o.size);
+    }
+  }
+  return false;
+}
+// The play build's keys, pad, mouse and speaker: nobody there
+bool d3_host_key(d3_key_t *) { return false; }
+void d3_host_key_done(void) {}
+bool d3_host_mouse(d3_mouse_t *m) { return memset(m, 0, sizeof *m), false; }
+void d3_host_pad(d3_pad_t *p) { memset(p, 0, sizeof *p); }
+bool d3_host_leaving(void) { return false; }
+void d3_host_sound(const int16_t *, int) {}
+int d3_host_sound_waiting(void) { return 4000; }
+bool d3_host_panel_sizes(uint16_t **b, int n, int w, int h, int big_w, int big_h, bool) {
+  uint16_t *p = (uint16_t *)aligned_alloc(128, 2 * (n * w * h > big_w * big_h ? n * w * h : big_w * big_h));
+  for (int i = 0; i < n; i++)
+    b[i] = p + i * w * h;
+  return true;
+}
+void d3_host_show_sized(const uint16_t *, int, int) {}
+#else
+bool d3_host_overlay(const char *, void **at) { return *at = nullptr, true; }
+#endif
 
 typedef void (*Init)(void);
 extern Init __init_array_start[], __init_array_end[];

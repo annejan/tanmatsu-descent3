@@ -114,6 +114,12 @@ bool d3_host_mouse(d3_mouse_t* m) {
     if (!st.mouse_seen) {
         return false;
     }
+    static uint32_t device;  // the kit keeps mouse_seen when the mouse has gone: another one has other numbers
+    const uint32_t  now = (uint32_t)st.vid << 16 | st.pid;
+    if (st.device_connected && now != device) {
+        ESP_LOGI(TAG, "USB device %04X:%04X \"%s\", mouse seen", st.vid, st.pid, st.product);
+        device = now;
+    }
     if (!seen) {
         ESP_LOGI(TAG, "Mouse: %s %s", st.manufacturer, st.product);
         x = st.mouse_x, y = st.mouse_y, wheel = st.mouse_scroll;

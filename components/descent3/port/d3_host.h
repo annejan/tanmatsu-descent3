@@ -38,6 +38,9 @@ void  d3_host_show(const uint16_t* rgb565);
 bool  d3_host_picture_busy(const uint16_t* rgb565);
 void  d3_host_picture(const uint16_t* rgb565, int w, int h, int number);  // keeps it: pic<number>.ppm on the PC, .565 on the badge
 
+// Brings a level's script into memory, over the one that is there (plugin/link_plugin.py, --overlay). False: it cannot be
+// read. *at: its first words are the ends of its list of constructors, which the caller runs.
+bool        d3_host_overlay(const char* name, void** at);
 void        d3_host_exit(int code) __attribute__((noreturn));
 
 int d3_engine_main(void);

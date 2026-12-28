@@ -1,0 +1,31 @@
+From c8274efa302efc6e34d35b5d215fdfec35c0c942 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 01:00:41 +0100
+Subject: [PATCH] Play build: a plan (D3SCOUT_PLAN) skips the briefing
+
+---
+ Descent3/gamesequence.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/Descent3/gamesequence.cpp b/Descent3/gamesequence.cpp
+index 9b87127..6ce885c 100644
+--- a/Descent3/gamesequence.cpp
++++ b/Descent3/gamesequence.cpp
+@@ -1387,10 +1387,12 @@ bool DoLevelIntro() {
+     return true;
+   }
+ 
+-#ifndef D3_PLAY
++#ifdef D3_PLAY
++  if (getenv("D3SCOUT_PLAN")) // a test by script: nobody is there to press a key
++#else
+   if (scout_on())
+-    return true; // scout: no movie, no briefing
+ #endif
++    return true; // scout: no movie, no briefing
+ 
+   //	if this level has a movie:
+   if (lvl->flags & LVLFLAG_STARTMOVIE) {
+-- 
+2.98.0
+

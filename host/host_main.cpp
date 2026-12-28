@@ -46,7 +46,7 @@ void d3_host_log_sync(void) { fflush(stdout); }
 // badge's 32 MB less the plugin's area, the engine's stack, the frame buffer and the app's own static data.
 #include <malloc.h>
 #ifdef D3_PLAY
-#define HEAP_ROOM ((23600u - 1216) * 1024) // its plugin holds the scripts of all levels (Makefile, D3_PLUGIN_AREA_KB)
+#define HEAP_ROOM ((23600u - 128) * 1024) // its plugin is a little larger (Makefile, D3_PLUGIN_AREA_KB)
 #else
 #define HEAP_ROOM (23600u * 1024)
 #endif
@@ -152,6 +152,11 @@ void d3_host_picture(const uint16_t *p, int w, int h, int number) {
   char name[300];
   snprintf(name, sizeof name, "%s/pic%05d.ppm", dir, number);
   save_picture(p, w, h, name);
+}
+bool d3_host_overlay(const char *name, void **at) { // the PC program has all scripts in it
+  printf("script %s\n", name);
+  *at = nullptr;
+  return true;
 }
 void d3_host_exit(int code) {
   fflush(nullptr);

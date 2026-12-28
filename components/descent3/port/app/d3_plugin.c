@@ -10,8 +10,10 @@
 // call into the wrong places, so it is refused.
 // After tanmatsu-scummvm's port/tanmatsu_plugins.cpp.
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "esp_app_desc.h"
@@ -21,6 +23,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "d3_host.h"
 #include "d3_plugin_head.h"
 #include "d3_tanmatsu.h"
 #include "tpk_crashlog.h"
@@ -50,6 +53,23 @@ void __register_frame_info(const void* begin, struct object* ob);
 
 static const d3_plugin_head_t* head(void) {
     return (const d3_plugin_head_t*)d3_plugin_area;
+}
+
+static char plugin_path[128];
+
+// The code went in through the data cache: write it out to PSRAM, and
+// drop whatever the instruction cache has of these addresses. Through
+// esp_cache_msync(), which holds the lock that the SD card driver uses
+// too. The size is rounded up to 128 bytes, which fits either L2 cache
+// line.
+static bool sync_code(void* at, size_t size) {
+    size = (size + 127) & ~(size_t)127;
+    __asm__ volatile("fence rw, rw" ::: "memory");
+    const bool ok =
+        esp_cache_msync(at, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA) == ESP_OK &&
+        esp_cache_msync(at, size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST) == ESP_OK;
+    __asm__ volatile("fence.i" ::: "memory");
+    return ok;
 }
 
 static bool load(load_job_t* job) {
@@ -106,20 +126,12 @@ static bool load(load_job_t* job) {
         return false;
     }
     memset(d3_plugin_area + file_size, 0, mem_size - file_size);
-    // The code went in through the data cache: write it out to PSRAM, and
-    // drop whatever the instruction cache has of these addresses. Through
-    // esp_cache_msync(), which holds the lock that the SD card driver uses
-    // too. The size is rounded up to 128 bytes, which fits either L2 cache
-    // line.
-    const size_t sync_size = (mem_size + 127) & ~(size_t)127;
-    __asm__ volatile("fence rw, rw" ::: "memory");
-    if (esp_cache_msync(d3_plugin_area, sync_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA) != ESP_OK ||
-        esp_cache_msync(d3_plugin_area, sync_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST) != ESP_OK) {
+    if (!sync_code(d3_plugin_area, mem_size)) {
         snprintf(job->error, job->error_size, "The engine could not be made ready (cache sync).");
         memset(d3_plugin_area, 0, sizeof(d3_plugin_head_t));
         return false;
     }
-    __asm__ volatile("fence.i" ::: "memory");
+    strlcpy(plugin_path, job->path, sizeof(plugin_path));
     // Addresses in the engine count as code in a crash record and in the profile.
     tpk_crashlog_code_range(d3_plugin_area, d3_plugin_area + file_size);
     tpk_profiler_code_range(d3_plugin_area, d3_plugin_area + file_size);
@@ -158,6 +170,57 @@ bool d3_plugin_load(const char* path, char* error, size_t error_size) {
     }
     ESP_LOGI(TAG, "%u constructors in %u ms", n, (unsigned)((esp_timer_get_time() - t0) / 1000));
     return true;
+}
+
+// ---- A level's script ----
+typedef struct {
+    const char*  name;
+    bool         ok;
+    TaskHandle_t waiter;
+} overlay_job_t;
+
+static void overlay_task(void* arg) {
+    overlay_job_t* job = arg;
+    const int64_t  t0  = esp_timer_get_time();
+    const int      fd  = open(plugin_path, O_RDONLY);
+    // The file must still be the one that the engine came from
+    d3_plugin_head_t h;
+    bool             found = false;
+    if (fd >= 0 && read(fd, &h, sizeof(h)) == sizeof(h) && memcmp(h.app_elf_sha256, head()->app_elf_sha256, 64) == 0) {
+        d3_plugin_overlay_t o = {0};
+        lseek(fd, h.overlay_table, SEEK_SET);
+        for (uint32_t i = 0; i < h.overlay_count && !found; i++) {
+            found = read(fd, &o, sizeof(o)) == sizeof(o) && strncasecmp(o.name, job->name, sizeof(o.name)) == 0;
+        }
+        if (found) {
+            uint8_t* const at = (uint8_t*)h.overlay_at;
+            lseek(fd, o.offset, SEEK_SET);
+            job->ok = at + o.size <= d3_plugin_area + sizeof(d3_plugin_area) && read(fd, at, o.size) == (ssize_t)o.size &&
+                      sync_code(at, o.size);
+            tpk_crashlog_code_range(d3_plugin_area, at + o.size);
+            ESP_LOGI(TAG, "Script %s: %u bytes at %p in %u ms: %s", job->name, (unsigned)o.size, at,
+                     (unsigned)((esp_timer_get_time() - t0) / 1000), job->ok ? "ok" : "NOT READ");
+        }
+    }
+    if (!found) {
+        ESP_LOGE(TAG, "%s has no script %s", plugin_path, job->name);
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    xTaskNotifyGive(job->waiter);
+    vTaskDelete(NULL);
+}
+
+bool d3_host_overlay(const char* name, void** at) {
+    overlay_job_t job = {name, false, xTaskGetCurrentTaskHandle()};
+    if (xTaskCreatePinnedToCore(overlay_task, "d3-script", 6144, &job, 5, NULL, 0) != pdPASS) {
+        ESP_LOGE(TAG, "No memory to load the script %s", name);
+        return false;
+    }
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    *at = (void*)head()->overlay_at;
+    return job.ok;
 }
 
 int d3_plugin_run(void) {

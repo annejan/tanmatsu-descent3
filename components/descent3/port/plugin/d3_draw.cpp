@@ -530,6 +530,10 @@ void d3_draw_clear_depth() {
     r_pass(soft[filling]);
 }
 void d3_draw_grab(uint16_t *to, int w, int h) {
+  if (way < 5 || !picture) { // a test without drawing
+    memset(to, 0, w * h * 2);
+    return;
+  }
   soft_finish();
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {

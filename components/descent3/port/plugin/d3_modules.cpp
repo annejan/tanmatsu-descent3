@@ -63,6 +63,17 @@ static const Entry entries[] = {ENTRIES_LEVEL("level1", m_level1), ENTRIES_LEVEL
 #endif
 };
 
+#ifdef D3_PLAY
+#include "d3_host.h"
+static const char *level_there;
+static bool is_level(const char *module) {
+#define X(n) if (!strcasecmp(module, #n)) return true;
+  X(level1) X(level8) PLAY_LEVELS(X)
+#undef X
+  return false;
+}
+#endif
+
 const char *d3_static_module(const char *stem) {
   for (const Entry &e : entries)
     if (!strcasecmp(e.module, stem))
@@ -72,10 +83,32 @@ const char *d3_static_module(const char *stem) {
 
 std::filesystem::path mod_GetRealModuleName(const std::filesystem::path &name) { return name; }
 bool mod_LoadModule(module_t *handle, const std::filesystem::path &name, int) {
-  handle->handle = (decltype(handle->handle))d3_static_module(name.stem().c_str());
-  return handle->handle != nullptr;
+  const char *module = d3_static_module(name.stem().c_str());
+#ifdef D3_PLAY
+  if (module && is_level(module)) {
+    // One level's script is in memory at a time
+    if (level_there && level_there != module) {
+      LOG_ERROR.printf("Script %s: %s is still there", module, level_there);
+      return false;
+    }
+    void *at = nullptr;
+    if (!d3_host_overlay(module, &at))
+      return false;
+    level_there = module;
+    typedef void (*Constructor)();
+    if (at)
+      for (Constructor *c = ((Constructor **)at)[0]; c < ((Constructor **)at)[1]; c++)
+        (*c)();
+  }
+#endif
+  handle->handle = (decltype(handle->handle))module;
+  return module != nullptr;
 }
 bool mod_FreeModule(module_t *handle) {
+#ifdef D3_PLAY
+  if (level_there && handle->handle == (decltype(handle->handle))level_there)
+    level_there = nullptr;
+#endif
   handle->handle = nullptr;
   return true;
 }

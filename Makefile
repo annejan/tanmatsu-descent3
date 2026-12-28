@@ -32,7 +32,7 @@ VARIANT := -play
 VARIANT_SDKCONFIG := ;sdkconfigs/play
 APP_SLUG := com.annejan.descent3.play
 APP_TITLE := Descent 3
-PLAY_PARAMS := -DD3_PLAY=ON -DD3_PLUGIN_AREA_KB=8704
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_PLUGIN_AREA_KB=7616
 endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)

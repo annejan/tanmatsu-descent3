@@ -67,8 +67,10 @@ if(D3_PLAY)
     list(APPEND D3_DEFINES D3_PLAY=1)
     # The scripts of every level that the two missions and the training name (the measuring build has levels 1 and 8, with
     # AIGame, generic and clutter). A small file for each, made here; d3_modules.cpp has the same list.
-    foreach(f TrainingMission level2 level3 level4 level5 Level6 level7 Level9 level10 level11 Level12 level13 level14
-            LEVEL15 LevelS1 levelS2 aigame2 AIGame3 aigame4 BossCamera)
+    set(levels TrainingMission level2 level3 level4 level5 Level6 level7 Level9 level10 level11 Level12 level13 level14
+        LEVEL15 LevelS1 levelS2)
+    string(TOLOWER "level1;level8;${levels}" D3_LEVEL_SCRIPTS)  # overlays of the plugin (link_plugin.py)
+    foreach(f ${levels} aigame2 AIGame3 aigame4 BossCamera)
         string(TOLOWER ${f} m)
         file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/scripts/script_${m}.cpp CONTENT
 "#define D3_MODULE m_${m}
