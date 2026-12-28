@@ -16,6 +16,7 @@
 #include "HardwareInternal.h"
 #include "bitmap.h"
 #include "d3_draw.h"
+#include "noinit.h"
 #include "d3_parts.h"
 #include "grdefs.h"
 #include "lightmap.h"
@@ -78,7 +79,7 @@ static bool has_holes(int handle, const uint16_t *t, int n) {
 template <typename V> static void hand_over(const V *v, uint32_t nv) {
   if (dirty && !passthru)
     refresh();
-  D3DrawVert d[MAX_POINTS_IN_POLY];
+  D3_NOINIT D3DrawVert d[MAX_POINTS_IN_POLY]; // 4000 bytes: clearing them for every polygon took 3 ms a picture
   for (uint32_t i = 0; i < nv; i++) {
     const float x = v[i].pos.x(), y = v[i].pos.y(), z = v[i].pos.z();
     if (passthru)
@@ -184,9 +185,10 @@ void gpu_RenderPolygonUV2(PosColorUV2Vertex *v, uint32_t nv) { polygon(v, nv); }
 void gpu_SetMultitextureBlendMode(bool state) { OpenGL_multitexture_state = state; }
 void gpu_DrawFlatPolygon3D(g3Point **p, int nv) {
   gpu_SetMultitextureBlendMode(false);
-  PosColorUVVertex v[MAX_POINTS_IN_POLY];
+  D3_NOINIT PosColorUVVertex v[MAX_POINTS_IN_POLY];
   for (int i = 0; i < nv; i++) {
     v[i].pos = p[i]->p3_vecPreRot;
+    v[i].uv = {};
     v[i].color = DeterminePointColor(p[i], true, false, true);
   }
   gpu_RenderPolygon(v, nv);

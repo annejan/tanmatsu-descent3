@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <sys/stat.h>
 
 #include "application.h"
 #include "chrono_timer.h"
@@ -73,7 +74,13 @@ void SDL_free(void *p) { free(p); }
 void SDL_PumpEvents(void) {}
 bool SDL_PollEvent(SDL_Event *) { return false; }
 #endif
-char *SDL_GetPrefPath(const char *, const char *) { return strdup((std::string(d3_host_dir()) + "/user/").c_str()); }
+// D3_USER=<folder>: pilots, settings and saves of a test, away from the player's own
+char *SDL_GetPrefPath(const char *, const char *) {
+  const char *test = getenv("D3_USER");
+  const std::string dir = test ? test : std::string(d3_host_dir()) + "/user";
+  mkdir(dir.c_str(), 0777);
+  return strdup((dir + "/").c_str());
+}
 const char *SDL_GetBasePath(void) { return d3_host_dir(); }
 bool SDL_SetWindowRelativeMouseMode(SDL_Window *, bool) { return true; }
 SDL_DisplayID *SDL_GetDisplays(int *n) {

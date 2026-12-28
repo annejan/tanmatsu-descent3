@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <strings.h>
 #include <ctime>
@@ -266,7 +267,12 @@ bool d3_host_panel_sizes(uint16_t **b, int n, int w, int h, int big_w, int big_h
     b[i] = p + i * w * h;
   return true;
 }
-void d3_host_show_sized(const uint16_t *, int, int) {}
+void d3_host_show_sized(const uint16_t *p, int w, int h) { // one number for each picture: two builds must draw the same
+  uint32_t sum = 0;
+  for (int i = 0; i < w * h; i++)
+    sum = sum * 31 + p[i];
+  printf("shown %d x %d %08x\n", w, h, (unsigned)sum);
+}
 #else
 bool d3_host_overlay(const char *, void **at) { return *at = nullptr, true; }
 #endif

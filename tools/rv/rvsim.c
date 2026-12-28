@@ -12,6 +12,7 @@
 // The program ends with ecall; a7 = 1 writes a0 as a number first, a7 = 2 the
 // string at a0, a7 = 6 writes the counts since the last time under the name at a0, a7 = 7 says that a0 to a1 is
 // internal memory, a7 = 3 starts the counts, a7 = 4 stops them, a7 = 5 writes a picture, a7 = 0 ends.
+#include <signal.h>
 #include <elf.h>
 #include <math.h>
 #include <stdint.h>
@@ -321,6 +322,10 @@ static uint32_t engine(int n, uint32_t a, uint32_t b, uint32_t c) {
     return -1;
 }
 
+// Where does a run stand that does not come to an end? timeout(1) sends SIGTERM: one try prints where.
+static volatile sig_atomic_t asked;
+static void on_term(int n) { (void)n; asked = 1; }
+
 int main(int argc, char** argv) {
     ram = calloc(1, RAM_SIZE);
     hist = calloc(RAM_SIZE / 2, 4);
@@ -356,7 +361,13 @@ int main(int argc, char** argv) {
     if (getenv("RVSIM_PIE")) load_pie(getenv("RVSIM_PIE"));
     saturate = getenv("RVSIM_SATURATE") != 0;
     x[2] = tls ? tls - 16 : RAM_BASE + RAM_SIZE - 16; x[4] = tls; x[10] = IN_BASE; x[11] = in_size;
+    signal(SIGTERM, on_term);
     for (;;) {
+        if (asked) { fprintf(stderr, "stopped at pc %08x ra %08x sp %08x\n", pc, x[1], x[2]);
+            for (int k = 0, n = 0; k < 2048 && n < 60; k++) { // what looks like return addresses
+                uint32_t v; memcpy(&v, at(x[2] + 4 * k, 4, 0), 4);
+                if (v - RAM_BASE < RAM_SIZE && !(v & 1)) fprintf(stderr, "%08x ", v), n++; }
+            exit(3); }
         uint32_t i; memcpy(&i, ram + (pc - RAM_BASE), 4);
         uint32_t next = pc + 4;
         if (counting) {
