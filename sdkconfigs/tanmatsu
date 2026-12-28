@@ -74,3 +74,9 @@ CONFIG_FREERTOS_HZ=1000
 
 # A level's load is one step without a frame.
 CONFIG_TPK_CRASHLOG_STALL_SECONDS=240
+
+# Writing a picture back from the cache keeps interrupts off, about 1 ms for a whole one. The panel's next refresh starts
+# from an interrupt, and when that comes too late the screen blinks light blue. In pieces of 16 kB the interrupt gets its
+# turn: in Descent and Descent II no refresh was late after this (25 of 4319 before).
+CONFIG_ESP_MM_CACHE_MSYNC_C2M_CHUNKED_OPS=y
+CONFIG_ESP_MM_CACHE_MSYNC_C2M_CHUNKED_OPS_MAX_LEN=0x4000
