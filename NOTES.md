@@ -453,8 +453,13 @@ No release goes out before a person has saved, loaded and played a later level o
   to the main menu at 86.6 s, with 16.2 MB of PSRAM free there and 14.6 MB at the lowest point of the start. Without `d3-tanmatsu.hog` it says "A file
   of the app is missing: d3-tanmatsu.hog", and leaves for the launcher after 10 s (two of two). The text is from the log: the room was dark
   and the camera saw nothing. No level was flown with this build.
+- **The same files from everywhere**: with `CONFIG_APP_REPRODUCIBLE_BUILD`, commit dfd1c5b built in the project folder and by the workflow's
+  own steps in its container (`espressif/idf:v6.0.2`, a fresh clone) gave the same three files, byte for byte. The commit's name is in the
+  app, so another commit, or a tag on this one, gives other files.
+- The build of the first two slots (`work/play3`) has the same engine source but for a comment.
 - To do before a release: the owner's play test (save, load, a later level), the message and the menu seen by eye, an install by the
-  launcher from the app repository, the GOG edition, the repository on GitHub with one run of the workflow, a picture or two for the app's page.
+  launcher from the app repository, the GOG edition, the repository on GitHub with one run of the workflow. The texts for the store are in
+  `~/Projects/tanmatsu-descent3-store`.
 
 ## Decisions for a port, if one starts
 

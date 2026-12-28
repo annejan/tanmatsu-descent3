@@ -22,11 +22,11 @@ Pictures of the same engine on a PC, at the badge's 400x240, each pixel drawn tw
 | 10 | 14 to 18 | 5.9 MB |
 
 - The start takes about 90 seconds, until the main menu.
-- Saving takes 2 to 3 seconds. Loading a saved game takes 20 to 40 seconds. Both were run by script in levels 1, 6, 7, 8
+- Saving takes 2 to 3 seconds. Loading a saved game takes 20 to 45 seconds. Both were run by script in levels 1, 6, 7, 8
   and 10. A save of level 1 was also loaded in level 2.
 - A person flew the training mission and level 1 with the keyboard, a USB mouse and a USB gamepad, with sound and music.
-- On a PC, a script flew every level of the campaign and the two secret ones with the same engine. On the badge, levels 3
-  to 5, 9 and 11 to 15 were **not** run, and nobody has played the campaign to its end.
+- On a PC, a script flew every level of the campaign and the two secret ones with the same engine. On the badge, levels 2
+  to 5, 9 and 11 to 15 were **not** flown, and nobody has played the campaign to its end.
 - Not in this version: multiplayer, the films, and the expansion Mercenary.
 
 ## Files of the game
