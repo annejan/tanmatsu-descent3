@@ -2,7 +2,7 @@
 """Profile of a PC run with D3_PROFILE: tools/hostprofile.py run/x/samples.txt [function whose callers to show]
 Self share by function, then share with callees (functions on the call chain)."""
 import bisect, collections, os, subprocess, sys
-exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../build-host/d3host')
+exe = os.environ.get('EXE') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '../build-host/d3host')
 syms = []
 for l in subprocess.run(['nm', '-C', '--defined-only', exe], capture_output=True, text=True).stdout.splitlines():
     a, t, n = l.split(None, 2)

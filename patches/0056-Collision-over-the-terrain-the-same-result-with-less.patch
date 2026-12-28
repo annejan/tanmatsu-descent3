@@ -1,0 +1,367 @@
+From 4427d5bd6ca4e2d3daa918ca5003262acf2803be Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 16:00:31 +0100
+Subject: [PATCH 56/57] Collision over the terrain: the same result with less
+ work
+
+Each ray asked every large object for its box, one call and one line of memory each; the boxes are now side by side. A cell
+without objects costs one look, the box around the path is made once, and the feet of a walking robot share one pose of its model.
+D3SCOUT_WALK keeps all robots on legs walking in a scripted run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/BOA.cpp             |   1 +
+ Descent3/object.cpp          |  12 ++++
+ Descent3/object.h            |   7 +++
+ Descent3/scout_tour.cpp      |   5 ++
+ physics/findintersection.cpp | 107 ++++++++++++++++++++++-------------
+ physics/physics.cpp          |  13 +++--
+ physics/physics.h            |   3 +-
+ 7 files changed, 101 insertions(+), 47 deletions(-)
+
+diff --git a/Descent3/BOA.cpp b/Descent3/BOA.cpp
+index b5745af..f516879 100644
+--- a/Descent3/BOA.cpp
++++ b/Descent3/BOA.cpp
+@@ -3030,6 +3030,7 @@ void ComputeAABB(bool f_full) {
+       if (Objects[i].type == OBJ_ROOM) {
+         Objects[i].min_xyz = Rooms[Objects[i].id].min_xyz;
+         Objects[i].max_xyz = Rooms[Objects[i].id].max_xyz;
++        BigObjSetBox(i);
+       } else {
+         ObjSetAABB(&Objects[i]);
+         ObjSetOrient(&Objects[i], &Objects[i].orient);
+diff --git a/Descent3/object.cpp b/Descent3/object.cpp
+index 59780c3..e2019a9 100644
+--- a/Descent3/object.cpp
++++ b/Descent3/object.cpp
+@@ -1248,6 +1248,7 @@ char *Object_type_names[MAX_OBJECT_TYPES] = {
+ 
+ int Num_big_objects = 0;
+ int16_t BigObjectList[MAX_BIG_OBJECTS]; // DAJ_MR utb int
++big_object_box BigObjectBox[MAX_BIG_OBJECTS];
+ 
+ /*
+  *  Local Function Prototypes
+@@ -1352,6 +1353,14 @@ void CreatePlayerObject(int roomnum) {
+ 
+ void InitBigObjects() { Num_big_objects = 0; }
+ 
++void BigObjSetBox(int objnum) {
++  if (!(Objects[objnum].flags & OF_BIG_OBJECT))
++    return;
++  for (int i = 0; i < Num_big_objects; i++)
++    if (BigObjectList[i] == objnum)
++      BigObjectBox[i] = {Objects[objnum].min_xyz, Objects[objnum].max_xyz};
++}
++
+ void BigObjAdd(int objnum) {
+   ASSERT(Num_big_objects < MAX_BIG_OBJECTS);
+   if (Num_big_objects >= MAX_BIG_OBJECTS) {
+@@ -1360,6 +1369,7 @@ void BigObjAdd(int objnum) {
+   }
+ 
+   Objects[objnum].flags |= OF_BIG_OBJECT;
++  BigObjectBox[Num_big_objects] = {Objects[objnum].min_xyz, Objects[objnum].max_xyz};
+   BigObjectList[Num_big_objects++] = objnum;
+ }
+ 
+@@ -1377,6 +1387,7 @@ void BigObjRemove(int objnum) {
+ 
+   while (i < Num_big_objects) {
+     BigObjectList[i] = BigObjectList[i + 1];
++    BigObjectBox[i] = BigObjectBox[i + 1];
+     i++;
+   }
+ 
+@@ -1668,6 +1679,7 @@ void ObjSetAABB(object *obj) {
+ 
+     obj->max_xyz = obj->pos + object_rad;
+   }
++  BigObjSetBox(OBJNUM(obj));
+ }
+ 
+ //-----------------------------------------------------------------------------
+diff --git a/Descent3/object.h b/Descent3/object.h
+index eac08df..c6f496d 100644
+--- a/Descent3/object.h
++++ b/Descent3/object.h
+@@ -695,6 +695,13 @@ extern object *Viewer_object; // which object we are seeing from
+ #define MAX_BIG_OBJECTS 350
+ extern int Num_big_objects;
+ extern int16_t BigObjectList[MAX_BIG_OBJECTS]; // DAJ_MR utb int
++// The boxes of the objects in that list, side by side: each ray over the terrain asks all of them
++struct big_object_box {
++  vector min_xyz, max_xyz;
++};
++extern big_object_box BigObjectBox[MAX_BIG_OBJECTS];
++// To be called when the box of an object changes
++void BigObjSetBox(int objnum);
+ 
+ // Compute the object number from an object pointer
+ #define OBJNUM(objp) (objp - Objects)
+diff --git a/Descent3/scout_tour.cpp b/Descent3/scout_tour.cpp
+index 4a65a62..86d0cc0 100644
+--- a/Descent3/scout_tour.cpp
++++ b/Descent3/scout_tour.cpp
+@@ -353,6 +353,11 @@ void scout_tour_step(long game_frame) {
+         pos.x() += (float)atof(n);
+         ObjSetPos(&Objects[i], &pos, Objects[i].roomnum, nullptr, false);
+       }
++  // D3SCOUT_WALK=x: all robots on legs keep walking at that speed, as in a fight; those that stand cost nearly nothing
++  static const float walk = getenv("D3SCOUT_WALK") ? atof(getenv("D3SCOUT_WALK")) : 0;
++  for (int i = 0; walk > 0 && i <= Highest_object_index; i++)
++    if (Objects[i].type == OBJ_ROBOT && Objects[i].movement_type == MT_WALKING)
++      Objects[i].mtype.phys_info.velocity = Objects[i].orient.fvec * walk;
+   if (per < 0) {
+     const char *t = getenv("D3SCOUT_TOUR");
+     per = t ? atoi(t) : 0;
+diff --git a/physics/findintersection.cpp b/physics/findintersection.cpp
+index 7b7cc2d..b44f441 100644
+--- a/physics/findintersection.cpp
++++ b/physics/findintersection.cpp
+@@ -1920,6 +1920,17 @@ inline bool object_movement_AABB(object *obj) {
+   return overlap;
+ }
+ 
++// The same for an object of BigObjectList, without a look at the object
++static inline bool big_object_near(int i) {
++  const vector &low = BigObjectBox[i].min_xyz, &high = BigObjectBox[i].max_xyz;
++#ifdef D3_CHECK
++  const object &obj = Objects[BigObjectList[i]];
++  Fvi_check(low == obj.min_xyz && high == obj.max_xyz);
++#endif
++  return !(high.x() < fvi_min_xyz.x() || fvi_max_xyz.x() < low.x() || high.z() < fvi_min_xyz.z() ||
++           fvi_max_xyz.z() < low.z() || high.y() < fvi_min_xyz.y() || fvi_max_xyz.y() < low.y());
++}
++
+ inline bool object_room_AABB(object *obj, face *room_face) {
+   bool overlap = true;
+ 
+@@ -3837,23 +3848,59 @@ vertex_ptr_list, face_normal);
+         return;
+ }
+ */
+-// True if the box around the path that check_terrain_node() tests does not touch the box of the cell's two triangles.
++// The box around the path that check_terrain_node() tests, kept until the path gets shorter
++static struct {
++  bool valid;
++  vector end, low, high;
++} fvi_path;
++
++static void fvi_path_box() {
++  const float r = std::max(fvi_query_ptr->rad, fvi_wall_sphere_rad) * 1.05f + .05f;
++  const vector &a = *fvi_query_ptr->p0, &b = fvi_hit_data_ptr->hit_pnt, &c = fvi_wall_sphere_p0, &d = fvi_wall_sphere_p1;
++  const auto low = [r](float a, float b, float c, float d) { return std::min(std::min(a, b), std::min(c, d)) - r; };
++  const auto high = [r](float a, float b, float c, float d) { return std::max(std::max(a, b), std::max(c, d)) + r; };
++  fvi_path.low = {low(a.x(), b.x(), c.x(), d.x()), low(a.y(), b.y(), c.y(), d.y()), low(a.z(), b.z(), c.z(), d.z())};
++  fvi_path.high = {high(a.x(), b.x(), c.x(), d.x()), high(a.y(), b.y(), c.y(), d.y()), high(a.z(), b.z(), c.z(), d.z())};
++  fvi_path.end = b;
++  fvi_path.valid = true;
++}
++
++// True if that box does not touch the box of the cell's two triangles.
+ static bool fvi_path_misses_cell(int node) {
+   const int cx = node % TERRAIN_WIDTH, cz = node / TERRAIN_WIDTH;
+   if (cx == TERRAIN_WIDTH - 1 || cz == TERRAIN_DEPTH - 1)
+     return false;
+   const float size = TERRAIN_SIZE, x = cx * size, z = cz * size;
+-  const float r = std::max(fvi_query_ptr->rad, fvi_wall_sphere_rad) * 1.05f + .05f;
+-  const auto apart = [r](float a, float b, float c, float d, float low, float high) {
+-    return std::max(std::max(a, b), std::max(c, d)) + r < low || std::min(std::min(a, b), std::min(c, d)) - r > high;
+-  };
+-  const vector &a = *fvi_query_ptr->p0, &b = fvi_hit_data_ptr->hit_pnt, &c = fvi_wall_sphere_p0, &d = fvi_wall_sphere_p1;
+-  if (apart(a.x(), b.x(), c.x(), d.x(), x, x + size) || apart(a.z(), b.z(), c.z(), d.z(), z, z + size))
++  if (!fvi_path.valid || fvi_path.end != fvi_hit_data_ptr->hit_pnt)
++    fvi_path_box();
++  if (fvi_path.high.x() < x || fvi_path.low.x() > x + size || fvi_path.high.z() < z || fvi_path.low.z() > z + size)
+     return true;
+   const float h0 = Terrain_seg[node].y, h1 = Terrain_seg[node + 1].y, h2 = Terrain_seg[node + TERRAIN_WIDTH].y,
+               h3 = Terrain_seg[node + TERRAIN_WIDTH + 1].y;
+-  return apart(a.y(), b.y(), c.y(), d.y(), std::min(std::min(h0, h1), std::min(h2, h3)),
+-               std::max(std::max(h0, h1), std::max(h2, h3)));
++  return fvi_path.high.y() < std::min(std::min(h0, h1), std::min(h2, h3)) ||
++         fvi_path.low.y() > std::max(std::max(h0, h1), std::max(h2, h3));
++}
++
++// Object checks of a terrain cell; most cells have none
++static inline void check_terrain_objects(int cur_node) {
++  int objnum = Terrain_seg[cur_node].objects;
++  if (objnum == -1 || (fvi_terrain_obj_visit_list[cur_node >> 3] & (0x01 << (cur_node % 8))) != 0)
++    return;
++  ASSERT(cur_node >= 0 && cur_node < TERRAIN_WIDTH * TERRAIN_DEPTH);
++  if (fvi_num_cells_obj_visited >= MAX_CELLS_VISITED)
++    Error("Collision: more than %d terrain cells", MAX_CELLS_VISITED);
++  fvi_terrain_obj_visit_list[cur_node >> 3] |= 0x01 << (cur_node % 8);
++  fvi_cells_obj_visited[fvi_num_cells_obj_visited] = cur_node;
++  fvi_num_cells_obj_visited++;
++
++  const bool f_all = (fvi_query_ptr->flags & FQ_CHECK_OBJS) != 0;
++  if (!f_all && (fvi_query_ptr->flags & FQ_IGNORE_EXTERNAL_ROOMS))
++    return;
++  for (; objnum != -1; objnum = Objects[objnum].next) {
++    ASSERT(objnum != -1);
++    if (!(Objects[objnum].flags & OF_BIG_OBJECT) && (f_all || Objects[objnum].type == OBJ_ROOM))
++      check_hit_obj(objnum);
++  }
+ }
+ 
+ // checks for collisions within a given terrain node (fvi_sub minus the recursiveness).
+@@ -3870,7 +3917,6 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+   int terxstart, terxend;
+   int terystart, teryend;
+   int i;
+-  int objnum;
+   bool f_check_next_ground;
+   object *this_obj;
+ 
+@@ -3879,31 +3925,7 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+   else
+     this_obj = nullptr;
+ 
+-  // Object checks
+-  if ((fvi_terrain_obj_visit_list[cur_node >> 3] & (0x01 << (cur_node % 8))) == 0) {
+-    ASSERT(cur_node >= 0 && cur_node < TERRAIN_WIDTH * TERRAIN_DEPTH);
+-    if (fvi_num_cells_obj_visited >= MAX_CELLS_VISITED)
+-      Error("Collision: more than %d terrain cells", MAX_CELLS_VISITED);
+-    fvi_terrain_obj_visit_list[cur_node >> 3] |= 0x01 << (cur_node % 8);
+-    fvi_cells_obj_visited[fvi_num_cells_obj_visited] = cur_node;
+-    fvi_num_cells_obj_visited++;
+-
+-    if (fvi_query_ptr->flags & FQ_CHECK_OBJS) {
+-      for (objnum = Terrain_seg[cur_node].objects; objnum != -1; objnum = Objects[objnum].next) {
+-        ASSERT(objnum != -1);
+-        if (!(Objects[objnum].flags & OF_BIG_OBJECT))
+-          check_hit_obj(objnum);
+-      }
+-    } else {
+-
+-      if (!(fvi_query_ptr->flags & FQ_IGNORE_EXTERNAL_ROOMS))
+-        for (objnum = Terrain_seg[cur_node].objects; objnum != -1; objnum = Objects[objnum].next) {
+-          ASSERT(objnum != -1);
+-          if ((Objects[objnum].type == OBJ_ROOM) && !(Objects[objnum].flags & OF_BIG_OBJECT))
+-            check_hit_obj(objnum);
+-        }
+-    }
+-  }
++  check_terrain_objects(cur_node);
+ 
+   // Terrain node checks
+   if (f_check_ground) {
+@@ -4166,7 +4188,10 @@ inline void check_terrain_node(int cur_node, bool f_check_local_nodes, bool f_ch
+             }
+           }
+ 
+-          check_terrain_node(new_node, false, f_check_next_ground);
++          if (f_check_next_ground)
++            check_terrain_node(new_node, false, true);
++          else
++            check_terrain_objects(new_node);
+         }
+ 
+         new_node += 1;
+@@ -4257,6 +4282,7 @@ int do_fvi_terrain() {
+ 
+   // This is the only time we will check the terrain
+   f_check_terrain = false;
++  fvi_path.valid = false;
+ 
+   // We need to know the endpoint
+   fvi_hit_data_ptr->hit_room = GetTerrainRoomFromPos(&fvi_hit_data_ptr->hit_pnt);
+@@ -4375,7 +4401,7 @@ int do_fvi_terrain() {
+ 
+         if ((fvi_terrain_visit_list[cur_node >> 3] & (0x01 << (cur_node % 8))) == 0) {
+           if (counter < -delta_ter_check || counter > delta_ter_check) {
+-            check_terrain_node(cur_node, false, false);
++            check_terrain_objects(cur_node);
+           } else {
+             check_terrain_node(cur_node, false, true);
+           }
+@@ -4417,7 +4443,7 @@ int do_fvi_terrain() {
+ 
+         if ((fvi_terrain_visit_list[cur_node >> 3] & (0x01 << (cur_node % 8))) == 0) {
+           if (counter < -delta_ter_check || counter > delta_ter_check) {
+-            check_terrain_node(cur_node, false, false);
++            check_terrain_objects(cur_node);
+           } else {
+             check_terrain_node(cur_node, false, true);
+           }
+@@ -4434,13 +4460,14 @@ check_big_objs: // Check Big objects
+   if (fvi_query_ptr->flags & FQ_CHECK_OBJS) {
+     for (i = 0; i < Num_big_objects; i++) {
+       ASSERT(BigObjectList[i] >= 0);
+-      check_hit_obj(BigObjectList[i]);
++      if (big_object_near(i))
++        check_hit_obj(BigObjectList[i]);
+       //		mprintf(0, "CHecking BIG %d\n", i);
+     }
+   } else {
+     if (!(fvi_query_ptr->flags & FQ_IGNORE_EXTERNAL_ROOMS))
+       for (i = 0; i < Num_big_objects; i++) {
+-        if (Objects[BigObjectList[i]].type == OBJ_ROOM)
++        if (big_object_near(i) && Objects[BigObjectList[i]].type == OBJ_ROOM)
+           check_hit_obj(BigObjectList[i]);
+         //		mprintf(0, "CHecking BIG %d\n", i);
+       }
+diff --git a/physics/physics.cpp b/physics/physics.cpp
+index 3883c37..8f0188f 100644
+--- a/physics/physics.cpp
++++ b/physics/physics.cpp
+@@ -152,7 +152,7 @@ void DoPhysLinkedFrame(object *obj) {
+   }
+ }
+ 
+-bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, int ground_num) {
++bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, int ground_num, bool f_posed) {
+   poly_model *pm;
+   vector pnt;
+   vector normal;
+@@ -185,9 +185,10 @@ bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, in
+     return false;
+   }
+ 
+-  SetNormalizedTimeObj(obj, normalized_time);
+-
+-  SetModelAnglesAndPos(pm, normalized_time);
++  if (!f_posed) {
++    SetNormalizedTimeObj(obj, normalized_time);
++    SetModelAnglesAndPos(pm, normalized_time);
++  }
+ 
+   if (ground_num < 0 || ground_num >= pm->n_ground) {
+     LOG_WARNING.printf("Bashing ground num %d to 0.", ground_num);
+@@ -1662,7 +1663,7 @@ int PhysCastWalkRay(object *obj, vector *p0, vector *p1, vector *hitpnt, int *st
+                     int *end_roomnum = nullptr, vector *hit_normal = nullptr) {
+   int fate;
+ 
+-  fvi_info hit_info;
++  D3_NOINIT fvi_info hit_info; // 600 bytes, up to 13 rays for a robot on legs
+   fvi_query fq;
+ 
+   fq.p0 = p0;
+@@ -1720,7 +1721,7 @@ bool PhysComputeWalkerPosOrient(object *obj, vector *pos, matrix *orient) {
+   obj->orient = *orient;
+ 
+   for (i = 0; i < num_gps; i++) {
+-    PhysCalcGround(&pnt[i], nullptr, obj, i);
++    PhysCalcGround(&pnt[i], nullptr, obj, i, i > 0); // one pose for all its feet
+   }
+ 
+   obj->pos = tpnt;
+diff --git a/physics/physics.h b/physics/physics.h
+index 5a71c5e..dd2a8cc 100644
+--- a/physics/physics.h
++++ b/physics/physics.h
+@@ -112,7 +112,8 @@ void phys_apply_force(object *obj, vector *force_vec, int16_t weapon_index = -1)
+ void phys_apply_rot(object *obj, vector *force_vec);
+ 
+ // Determines the point and normal of the ground point
+-bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, int ground_num);
++bool PhysCalcGround(vector *ground_point, vector *ground_normal, object *obj, int ground_num,
++                    bool f_posed = false); // f_posed: the model still has the pose of the last call
+ 
+ // Linked objects arbitrary linking for things like weapons (unlike attached objects)
+ void DoPhysLinkedFrame(object *obj);
+-- 
+2.98.0
+

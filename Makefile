@@ -25,7 +25,7 @@ VARIANT := -play
 VARIANT_SDKCONFIG := ;sdkconfigs/play
 APP_SLUG := com.annejan.descent3.play
 APP_TITLE := Descent 3
-PLAY_PARAMS := -DD3_PLAY=ON -DD3_PLUGIN_AREA_KB=7616
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_PLUGIN_AREA_KB=7680
 endif
 # RELEASE=1: PLAY=1 for the app repository. It has its own name, finds its files in the app's folder too, and does not
 # read the tests' settings (d3play.txt). `make release` builds it and puts its files in dist/.
@@ -38,7 +38,7 @@ APP_TITLE := Descent 3
 TEST_VOLUME ?=
 # KEYS_TEST=1: the release with a player of keys from a file in the app (port/play/d3_keys.c); the engine is the same
 KEYS_TEST ?= 0
-PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7616 -DD3_TEST_VOLUME=$(TEST_VOLUME) -DD3_KEYS_TEST=$(KEYS_TEST)
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7680 -DD3_TEST_VOLUME=$(TEST_VOLUME) -DD3_KEYS_TEST=$(KEYS_TEST)
 endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)

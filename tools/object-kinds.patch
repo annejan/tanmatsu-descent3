@@ -1,0 +1,66 @@
+Counts the objects' time by kind, and names each object that takes over D3_OBJ_MOST instructions (800000) in a picture.
+Not part of the engine: git -C upstream apply ../tools/object-kinds.patch, build-host/d3host, and take it out again.
+
+--- a/Descent3/object.cpp
++++ b/Descent3/object.cpp
+@@ -2935,6 +2935,27 @@
+ //--------------------------------------------------------------------
+ // Process all objects for the current frame
+ #define OBJ_POS_SAMPLE_TIME (1.0f / (((float)MAX_POSITION_HISTORY) * 20.0f)) // super sample at 20 fps
++uint32_t d3_ticks();
++long d3_game_frame();
++static struct { uint32_t n; uint64_t t; } Kinds[32][24][8];
++static void kind_add(int i, int type, int ct, int mt, int id, uint32_t t) {
++  static long frames;
++  static uint32_t most = getenv("D3_OBJ_MOST") ? atoi(getenv("D3_OBJ_MOST")) : 800000;
++  if (type > 31 || ct > 23 || mt > 7) return;
++  Kinds[type][ct][mt].n++, Kinds[type][ct][mt].t += t;
++  if (t > most) fprintf(stderr, "KO frame %ld object %d type %d id %d %s control %d move %d: %u k\n", d3_game_frame(), i, type, id, IS_GENERIC(type) ? Object_info[id].name : type == OBJ_WEAPON ? Weapons[id].name : "", ct, mt, t / 1000);
++}
++static void kinds_say(uint32_t vis, uint32_t rest) {
++  static long frames; static uint64_t v, r;
++  v += vis, r += rest;
++  if (++frames % 100) return;
++  fprintf(stderr, "KF %ld effects %u k, rest %u k", d3_game_frame(), (unsigned)(v / 100000), (unsigned)(r / 100000));
++  v = r = 0;
++  for (int a = 0; a < 32; a++) for (int b = 0; b < 24; b++) for (int c = 0; c < 8; c++) if (Kinds[a][b][c].t > 3000000) 
++    fprintf(stderr, " | t%d c%d m%d: %.1f x %u k = %u k", a, b, c, Kinds[a][b][c].n / 100., (unsigned)(Kinds[a][b][c].t / Kinds[a][b][c].n / 1000), (unsigned)(Kinds[a][b][c].t / 100000));
++  fprintf(stderr, "\n");
++  memset(Kinds, 0, sizeof Kinds);
++}
+ void ObjDoFrameAll() {
+   int i;
+   object *objp;
+@@ -2979,7 +3000,10 @@
+   for (i = 0, objp = Objects; i <= Highest_object_index; i++, objp++) {
+     if ((objp->type != OBJ_NONE) && (!(objp->flags & OF_DEAD))) {
+       RTP_STARTINCTIME(obj_do_frm);
++      const uint32_t kt0 = d3_ticks();
++      const int ktype = objp->type, kct = objp->control_type, kmt = objp->movement_type, kid = objp->id;
+       ObjDoFrame(objp);
++      kind_add(i, ktype, kct, kmt, kid, d3_ticks() - kt0);
+ 
+       if (update_position_history) {
+         int slot = Object_map_position_history[OBJNUM(objp)];
+@@ -3000,6 +3024,7 @@
+     RTP_ENDINCTIME(phys_link);
+   }
+ 
++  const uint32_t kv0 = d3_ticks();
+   // Move vis effects
+   {
+     RTP_STARTINCTIME(vis_eff_move);
+@@ -3007,11 +3032,13 @@
+     RTP_ENDINCTIME(vis_eff_move);
+   }
+ 
++  const uint32_t kv1 = d3_ticks();
+   // Blend all lights that are needed
+   BlendAllLightingEdges();
+ 
+   // Delete everything that died
+   ObjDeleteDead();
++  kinds_say(kv1 - kv0, d3_ticks() - kv1);
+ }
+ 
+ #define FUELCEN_SOUND_DELAY 0.25 // play every quarter second

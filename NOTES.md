@@ -9,7 +9,7 @@ The question: how long does a game frame take without a renderer? Stop rule: lev
 profile that shows a way there.
 
 - App: `components/descent3/port/app` (loader, heartbeat, time limit, unpacker), 0.77 MB. Engine: `d3.plg`, 2.3 MB of
-  code and data, 7.46 MB in PSRAM with its .bss, in an area of 7.6 MB (`D3_PLUGIN_AREA_KB`). App and plugin belong
+  code and data, 7.46 MB in PSRAM with its .bss, in an area of 7.7 MB (`D3_PLUGIN_AREA_KB`). App and plugin belong
   together: copy both after every build.
 - `host/build.sh` makes the same engine as a 32-bit PC program, `build-host/d3host`. `host/run.sh <folder>` runs it on a
   card folder. Its state hashes were equal to those of the scout build in all 868 frames of level 1 and 934 of
@@ -400,7 +400,7 @@ The pilot menu comes at about 79 s after the start, before at 134 s (from the lo
 - **One level's script in memory** (`plugin/link_plugin.py --overlay`): the 18 level scripts are overlays of the plugin, all linked to
   one address in the last 96 kB of its area; `d3_host_overlay()` reads one from the plugin file (32 to 36 ms). A script is a namespace of
   its own, so its sections are known by name; shared templates stay with the engine. `tools/overlayrefs.py` proves that nothing but the
-  script itself refers into the slot. The area went from 8704 to 7616 kB.
+  script itself refers into the slot. The area went from 8704 to 7616 kB (7680 since 2026-12-28).
 - **A**: arrays that are written before they are read are not cleared: 2.5 ms a picture in level 8 by the simulator, states and 144 pictures
   equal. **B**: a sound out of earshot is looked at every fourth frame: 0.9 ms, states equal; such a sound can start up to three pictures later.
 - **The crash** was a failed check in malloc(). picolibc's fwrite() (releases up to 1.8.11, so ESP-IDF 6.0.2; repaired in its main branch,
@@ -544,6 +544,53 @@ more difference now: at `level end` its engine sets the game state that a level'
 - The release `play9` is installed as `com.annejan.descent3.play`, revision 4, with its two files in `/sd/apps/com.annejan.descent3`. It takes its
   engine from there; the older `d3.plg` and `d3play.plg` in `/sd/descent3` are not used by it.
 
+### Why the objects take 26 to 38 ms in level 8, and 195 ms in one go in level 9, 2026-12-28, on the PC
+
+Patches 0055 to 0057. No badge run yet; the release candidate `work/play9` does not have them.
+
+**Level 9, the 195 ms.** The kind: 24 pieces of scenery with a lamp that turns ("Rotatinglight1" and "2"). The code: `DoObjectLight()`,
+`ApplyLightingToRooms()`. A face keeps the number of the picture that drew it in 8 bits, and faces that were never drawn have 0. In one
+picture of 256 all of those near the lamps passed for drawn, so their lightmaps were read from the card and lit. The badge's two gaps of the last slot
+were 14.4 s apart, which is about 250 pictures at 17.4 a second. Patch 0055 gives each room the whole number, and a lamp that reaches no room of the
+last picture does not search for faces. In 583 pictures of level 9 the highest objects part falls from 20.4 to 8.5 million PC instructions, and
+the mean from 1.42 to 1.33 million (at the start of the level from 1.04 to 0.70).
+
+**Level 8.** Measured with the slot's own keys on the PC, 80 ms a picture, in millions of PC instructions a picture:
+
+| Kind | How many | Each | Together |
+|---|---|---|---|
+| Robots on legs that walk | 24 | 0.040 to 0.052 | 0.96 to 1.25 |
+| Flying robots (AI, path search, flight) | 144 | 0.003 to 0.005 | 0.5 to 0.7 |
+| Effects (smoke, sparks) | | | 0.4 |
+| Shots in the air | about 30 | 0.011 to 0.018 | 0.35 to 0.5 |
+| The player, 173 sound sources, buildings | | | 0.3 to 0.45 |
+
+The robots on legs are the difference to the measuring build's flights: they stand there and cost 0.003 each. Once they walk, each casts up to 13 rays
+a picture to find the ground under three feet, and `do_fvi_terrain()` was half of all the objects' time. A ray asked every large object of
+the level for its box (one call and one line of memory each), and looked at 25 cells one call at a time. Patch 0056 keeps the boxes side
+by side, passes over cells without objects, makes the box around the path once, and sets a model's pose once for its three feet.
+
+**Gain, with all 24 walking** (`D3SCOUT_WALK=8`), on the simulator with the badge's own object files, pictures 20 to 80: objects from 20.1 to 17.7 ms, rooms from
+4.2 to 3.3 (their glows ask the same rays), the engine's side of a picture from 48.8 to 45.6 ms. On the PC the objects fall by 15% in level 8, 14 in level 10,
+19 in level 3, 10 in level 15, and by little where nobody walks.
+
+**The game does the same.** With fixed steps all state hashes are equal in levels 1 to 15 with the robots walking, and in level 8 over a save, a load and a change to
+level 9. For the lights the pictures count too: levels 1, 3, 8, 9, 11 and 15, no pixel differs in 1,100 pictures. (Draw on one core for that, `D3_DRAW=6`:
+with two, a program differs from itself, because the game changes lightmaps while the other core still reads them. That is an old
+fault of single pixels to 600 pixels in some pictures.) The check build found no wrong shortcut in levels 4, 8, 9 and 15. One flight
+with the address sanitizer in level 9: nothing.
+
+**The sound.** Patch 0057 gives the mixer its turn after each lightmap and each model that is read, not only in the drawing. Level 9 on the PC with a slow card
+(`D3_SLOW_US=1500`, keys `host/keys/levelfly.txt`), 60 s: three long pictures by the lamps and two gaps (147 and 45 ms) before; none of either after.
+
+**What cannot be won without changing the game:** about 18 ms remain in level 8 while all walk. They are spread over 144 robots,
+effects and shots, and no function has more than 2 ms. The five changes of play (`tools/try-play-changes.patch`) would save about half, and stay off. By this
+the bar of 18 pictures a second in level 8's first half minute (12.5 measured) is out of reach: 3 ms of 80 give about 13. Estimated.
+The other peaks of 7 million instructions are the model of the player's ship as it dies, read once for each death. A "Manta Ray" robot cost 1.1 to 1.8 million a picture for
+30 pictures in one run; a second run with the profiler did not show it, so its cause is not known.
+
+The larger code needed a larger area: 7680 kB in place of 7616, so 64 kB less memory is free.
+
 ## Release, begun on 2026-12-28
 
 `tools/getengine.sh` and `make release` make the three files of a release from a fresh clone; `.github/workflows/build.yml` does the same.
@@ -661,3 +708,11 @@ No release goes out before a person has saved, loaded and played a later level o
 - After a crash the app starts again and a scripted run opens its log file anew, so the frames of the crash are gone. Fetch the system log, which rotates, and give a run's log a name that the next start does not reuse. Source: work/play2. Badge: yes. Belongs: diagnostics.md.
 - When an engine finds its script modules through a library file made for the PC, look at what is in it before you ask the player to copy it. Descent 3's `d3-linux.hog` was 20.7 MB, 19.4 MB of it x86 modules that a plugin with the scripts inside never loads: the same list with empty modules is 1.3 MB, small enough to ship with the app. Give it a name of its own, so the file in the player's game folder cannot take its place. Source: tools/mkhog.py. Badge: no, PC only. Belongs: releasing.
 - A port whose engine is a patched clone in an ignored folder does not build for anyone else. Fetch it with a script at one commit and apply `patches/` there (`git fetch --depth 1 origin <commit>`), and test it with a fresh clone of the repository: that found headers taken from an old CMake folder and from the PC's `/usr/include`. Source: tools/getengine.sh. Badge: no. Belongs: scaffold/build.md.
+- A peak that comes back every 256 pictures is a picture number kept in 8 bits. Things that were never drawn hold 0, and pass for "drawn last time" once in 256. Look at the distance between two gaps in the sound, times the rate: 14.4 s at 17.4 a second gave it away. Source: patches/0055. Badge: the peaks yes (work/slot6), the repair no, PC only. Belongs: symptoms/6-slow.md.
+- Give the mixer a turn at every read of the card within a picture: after each texture, and between pieces of 64 kB of a long sample. The scripted flights of levels 1 and 8 had no gap (the longer flight of level 1 before that had 8). Put the hook where the data is read, not where it is drawn: the reads that still made gaps were lightmaps read by moving lights. Source: patches/0054, 0057, work/slot6. Badge: yes for 0054, no for 0057. Belongs: sound.
+- Log each gap in the sound with its time and length, and each picture over 90 ms with its parts and the kB read. One slot then names the cause of every gap without a second run. Source: d3_main.cpp, work/slot6/log10.txt. Badge: yes. Belongs: diagnostics.md.
+- A flight by script measures sleeping robots. In the slot the same level ran at 12.5 pictures a second in place of 20, because shots woke 24 walkers that cost 15 times as much awake. Measure a fight, or force the state (a setting that keeps them walking) so that it repeats. Source: D3SCOUT_WALK, work/slot6. Badge: yes. Belongs: diagnostics.md, choosing.md.
+- Load a briefing's pictures with the page that shows them: after the largest level 5.7 MB stayed free at the pages, where 4.5 MB had been missing by the PC's count. Source: patches/0053, work/slot6. Badge: yes. Belongs: storage-memory.md.
+- An engine's log may drop a line that repeats. A script that waits for a line must wait for one that is never dropped, or it waits for ever. Source: the badge test's keys, work/slot6. Badge: yes. Belongs: diagnostics.md.
+- Claim the badge for the run and for the clean-up: the claim ran out while the release stood in its menu, and the files of the test were still to be removed. Source: the slot of 14:55. Badge: yes. Belongs: diagnostics.md.
+- Before you compare pictures of two programs, compare one program with itself. With two cores drawing, seven of 87 pictures differed without any change. Source: D3_DRAW=6 against 5. Badge: no. Belongs: diagnostics.md.

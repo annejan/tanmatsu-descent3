@@ -1,0 +1,27 @@
+# a level named in the settings (-mission d3 -loadlevel n): past its briefing, then 45 s of flight and fire, for the sound
+until Found 0 pilots @100
+wait 1500
+type badge
+tap 1c
+wait 1500
+tap e050
+tap e050
+tap e050
+tap 1c
+wait 6000
+tap 1
+until ship: @100
+until view 1 @200
+tap 11 4000
+bar L 500
+tap 1e 3000
+tap 11 6000
+bar L 500
+tap 20 3000
+tap 11 6000
+bar L 500
+wait 8000
+tap 1f 4000
+wait 8000
+pic flown
+power

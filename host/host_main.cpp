@@ -192,6 +192,11 @@ extern "C" bool d3_host_panel_sizes(uint16_t **buffers, int n, int w, int h, int
   return true;
 }
 extern "C" void d3_host_show_sized(const uint16_t *p, int w, int h) { // the panel has it at the next picture
+  static const int ms = getenv("D3_PICTURE_MS") ? atoi(getenv("D3_PICTURE_MS")) : 0; // a picture takes at least that long
+  static int64_t last;
+  if (const int64_t left = last + ms * 1000 - d3_host_us(); ms && left > 0)
+    usleep(left);
+  last = d3_host_us();
   static std::vector<uint16_t> copy[2];
   static int now;
   copy[now ^= 1].assign(p, p + w * h);

@@ -1,0 +1,109 @@
+From c467b781f787938a309126b2c681688b00851528 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 16:00:31 +0100
+Subject: [PATCH 55/57] Lights: no face counts as drawn once in 256 pictures
+
+A face keeps the number of the picture that drew it in 8 bits. Faces that were never drawn have 0 there, so in one picture of 256
+all of them near a moving light were lit, and their lightmaps read from the card. A room now keeps the whole number as well.
+A light that reaches no room of the last picture does not search for faces at all: half of the objects' time in level 9.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/lighting.cpp | 34 +++++++++++++++++++++++++++++++++-
+ Descent3/render.cpp   |  5 ++++-
+ 2 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/Descent3/lighting.cpp b/Descent3/lighting.cpp
+index f9ccaea..dc90116 100644
+--- a/Descent3/lighting.cpp
++++ b/Descent3/lighting.cpp
+@@ -258,6 +258,25 @@ void BlendLightingEdges(lightmap_info *lmi_ptr) {
+   dest_data[((dest_y + h + 1) * 128) + (dest_x + w + 1)] = src_data[((dest_y + h) * 128) + (dest_x + w)];
+ }
+ 
++// A face keeps the number of the picture that drew it in 8 bits, so in one picture of 256 every face that was never drawn
++// passes for drawn. The room's number has all bits.
++extern int Room_picture[MAX_ROOMS]; // one more than that picture's number: 0 is never
++static bool DrawnInLastPicture(int roomnum) { return Room_picture[roomnum] == FrameCount; }
++
++// Can the light reach a face that the last picture drew? The search for faces costs more than all rooms' boxes.
++static bool ReachesDrawnRoom(const vector &pos, float dist) {
++  dist += 1; // a face's own box is rounded up
++  for (int i = 0; i <= Highest_room_index; i++) {
++    if (!DrawnInLastPicture(i))
++      continue;
++    const room &r = Rooms[i];
++    if (pos.x() + dist >= r.min_xyz.x() && pos.x() - dist <= r.max_xyz.x() && pos.y() + dist >= r.min_xyz.y() &&
++        pos.y() - dist <= r.max_xyz.y() && pos.z() + dist >= r.min_xyz.z() && pos.z() - dist <= r.max_xyz.z())
++      return true;
++  }
++  return false;
++}
++
+ // Does lighting for the passed in external room
+ void ApplyLightingToExternalRoom(vector *pos, int roomnum, float light_dist, float red_scale, float green_scale,
+                                  float blue_scale, vector *light_direction, float dot_range) {
+@@ -274,6 +293,9 @@ void ApplyLightingToExternalRoom(vector *pos, int roomnum, float light_dist, flo
+   int green_limit = 31;
+   int blue_limit = 31;
+ 
++  if (!DrawnInLastPicture(roomnum))
++    return;
++
+   rad.x() = light_dist;
+   rad.y() = light_dist;
+   rad.z() = light_dist;
+@@ -1067,6 +1089,12 @@ void ApplyLightingToRooms(vector *pos, int roomnum, float light_dist, float red_
+ 
+   ApplyLightingToObjects(pos, roomnum, light_dist, red_scale, green_scale, blue_scale, light_direction, dot_range);
+ 
++  const bool reaches = ReachesDrawnRoom(*pos, light_dist);
++#ifndef D3_CHECK
++  if (!reaches)
++    return;
++#endif
++
+   num_faces = fvi_QuickDistFaceList(roomnum, pos, light_dist, facelist, MAX_DYNAMIC_FACES);
+ 
+   LOG_DEBUG_IF(num_faces == MAX_DYNAMIC_FACES).printf("Dynamic light from 1 object is touching %d faces! dist=%f",
+@@ -1086,8 +1114,12 @@ void ApplyLightingToRooms(vector *pos, int roomnum, float light_dist, float red_
+     ASSERT(facelist[i].face_index < Rooms[facelist[i].room_index].num_faces);
+ 
+     // Make sure face was rendered
+-    if (fp->renderframe != ((FrameCount - 1) % 256))
++    if (fp->renderframe != ((FrameCount - 1) % 256) || !DrawnInLastPicture(facelist[i].room_index))
+       continue;
++#ifdef D3_CHECK
++    if (!reaches)
++      LOG_ERROR.printf("D3_CHECK light: wrong, it reaches a drawn face of room %d", facelist[i].room_index);
++#endif
+ 
+     if (Num_dynamic_faces >= MAX_DYNAMIC_FACES) {
+       LOG_WARNING << "Too many dynamic faces!";
+diff --git a/Descent3/render.cpp b/Descent3/render.cpp
+index 095bccd..a28325e 100644
+--- a/Descent3/render.cpp
++++ b/Descent3/render.cpp
+@@ -1693,6 +1693,7 @@ void RenderLightmapFace(room *rp, int facenum) {
+ // Draw the specified face
+ // Parameters:	rp - pointer to the room the face is un
+ //				facenum - which face in the specified room
++int Room_picture[MAX_ROOMS];
+ void RenderFace(room *rp, int facenum) {
+   int vn, drawn = 0;
+   face *fp = &rp->faces[facenum];
+@@ -1970,8 +1971,10 @@ draw_fog:
+   if (do_triangle_test)
+     g3_SetTriangulationTest(0);
+   // Mark it as rendered
+-  if (drawn)
++  if (drawn) {
+     fp->renderframe = FrameCount % 256;
++    Room_picture[ROOMNUM(rp)] = FrameCount + 1;
++  }
+ // if (Render_mirror_for_room && (GameTextures[fp->tmap].flags & TF_ALPHA))
+ // rend_SetZBufferWriteMask (1);
+ #ifdef EDITOR
+-- 
+2.98.0
+

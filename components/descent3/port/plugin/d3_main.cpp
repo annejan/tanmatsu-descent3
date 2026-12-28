@@ -409,6 +409,13 @@ void scout_game_frame(void (*frame)()) {
 #ifndef __riscv
   const long long i0 = instructions();
 #endif
+#ifndef __riscv
+  // D3_PROFILE_FRAMES=<from>-<to>: the PC's profiler over those game frames
+  static int from = -1, to = -1;
+  static const bool some = getenv("D3_PROFILE_FRAMES") && sscanf(getenv("D3_PROFILE_FRAMES"), "%d-%d", &from, &to) == 2;
+  if (some && (game_frames == from || game_frames == to))
+    d3_host_profile(game_frames == from);
+#endif
   const int64_t t0 = d3_host_us();
 #ifdef D3_PLAY
   if (!step)
@@ -423,9 +430,9 @@ void scout_game_frame(void (*frame)()) {
     owed %= 16;
   }
 #ifdef D3_PLAY
-  Bitmap_after_pagein = Sound_in_read = d3_mix_more;
+  Store_after_pagein = Sound_in_read = d3_mix_more;
   frame();
-  Bitmap_after_pagein = Sound_in_read = nullptr; // not in a level's load
+  Store_after_pagein = Sound_in_read = nullptr; // not in a level's load
 #else
   frame();
 #endif

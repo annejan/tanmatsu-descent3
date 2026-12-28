@@ -1,0 +1,89 @@
+From dfb4c436dd09c4b55ba5c139d12d40c1c6926677 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Mon, 28 Dec 2026 16:00:31 +0100
+Subject: [PATCH 57/57] Sound: the mixer's turn after a lightmap or a model too
+
+Both are read outside the drawing as well: lights that move read lightmaps, and the player's death reads a model.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ bitmap/bitmain.cpp  | 6 +++---
+ bitmap/lightmap.cpp | 2 ++
+ lib/bitmap.h        | 2 +-
+ model/polymodel.cpp | 3 +++
+ 4 files changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/bitmap/bitmain.cpp b/bitmap/bitmain.cpp
+index 986edaf..7946a81 100644
+--- a/bitmap/bitmain.cpp
++++ b/bitmap/bitmain.cpp
+@@ -1176,7 +1176,7 @@ int bm_SaveBitmap(CFILE *fp, int handle) {
+ 
+   return 1;
+ }
+-void (*Bitmap_after_pagein)() = nullptr;
++void (*Store_after_pagein)() = nullptr;
+ // Makes sure a bitmap is in memory...if not it attempts to page it in
+ int bm_MakeBitmapResident(int handle) {
+   if (GameBitmaps[handle].flags & BF_NOT_RESIDENT) {
+@@ -1199,8 +1199,8 @@ int bm_MakeBitmapResident(int handle) {
+       Bitmap_store_pagein_bytes += bm_StoreSize(handle);
+       bm_StoreTrim();
+       GameBitmaps[handle].flags |= BF_CHANGED | BF_BRAND_NEW;
+-      if (Bitmap_after_pagein)
+-        Bitmap_after_pagein();
++      if (Store_after_pagein)
++        Store_after_pagein();
+     } else {
+       LOG_ERROR.printf("Error paging in bitmap %s!", GameBitmaps[handle].name);
+       return 0;
+diff --git a/bitmap/lightmap.cpp b/bitmap/lightmap.cpp
+index b23d08b..25c16bf 100644
+--- a/bitmap/lightmap.cpp
++++ b/bitmap/lightmap.cpp
+@@ -197,6 +197,8 @@ uint16_t *lm_data(int handle) {
+       LOG_ERROR.printf("Error paging in lightmap %d!", handle);
+     Lightmap_store_bytes += size * 2;
+     Lightmap_store_pageins++;
++    if (Store_after_pagein)
++      Store_after_pagein();
+   }
+   d = l.data;
+   return (d);
+diff --git a/lib/bitmap.h b/lib/bitmap.h
+index 40bf96a..2a255c0 100644
+--- a/lib/bitmap.h
++++ b/lib/bitmap.h
+@@ -91,7 +91,7 @@ extern int Bitmap_store_pageins, Bitmap_store_pagein_bytes;
+ // Called before pixels of a bitmap or lightmap go: a renderer on another thread may still read them. The pixels are
+ // given when this frame may have used them.
+ extern void (*Bitmap_before_free)(const uint16_t *pixels);
+-extern void (*Bitmap_after_pagein)(); // after each bitmap that was read again: the sound may need its turn
++extern void (*Store_after_pagein)(); // after each bitmap, lightmap or model that was read again: the sound may need its turn
+ void bm_StoreFrame();                   // Start of a frame, or a point in a load where no pixel pointer is held
+ // The pixels of this bitmap can be read again from now on.  A texture is made half as wide and high (Bitmap_store_half).
+ void bm_StoreAdd(int handle, bool texture);
+diff --git a/model/polymodel.cpp b/model/polymodel.cpp
+index c6a1b0e..fa423d6 100644
+--- a/model/polymodel.cpp
++++ b/model/polymodel.cpp
+@@ -604,6 +604,7 @@
+ #include <filesystem>
+ 
+ #include "3d.h"
++#include "bitmap.h"
+ #include "cfile.h"
+ #include "game.h"
+ #include "gamesequence.h"
+@@ -2220,6 +2221,8 @@ void PageInPolymodel(int polynum, int type, float *size_ptr) {
+   if (type != -1 && !known) {
+     ComputeDefaultSize(type, polynum, size_ptr);
+   }
++  if (Store_after_pagein)
++    Store_after_pagein();
+ }
+ 
+ // The model store: the data of a model goes when the limit is passed, the model that was used longest ago first, and comes
+-- 
+2.98.0
+
