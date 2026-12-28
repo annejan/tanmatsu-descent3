@@ -622,7 +622,8 @@ walks back, at the same places as in play9 and with their times in the log.
 
 ### Plan of the next slot: no late refresh, and patches 0055 to 0057, at most 16 minutes
 
-Written before the run. `work/play13` is the release, `work/play14` its variant with `KEYS_TEST=1` and the keys of `tools/mkkeys.py 30 60 8 --walk`. Both go to
+Written before the run. Both builds are of commit 8c71154; the sums are in `work/play1314.sha256`, `descent3.bin` of the release begins with 52c4e567 and
+its `d3.plg` with 06e3bf4a. On the PC the keys ran from start to end in 342 s without a missed step (`run/kw2`). `work/play13` is the release, `work/play14` its variant with `KEYS_TEST=1` and the keys of `tools/mkkeys.py 30 60 8 --walk`. Both go to
 `com.annejan.descent3.play`, one after the other; play13 stays there when the bars are met, else play9 goes back.
 
 1. **Flashes.** With play9's walks (main menu to the end of level 1, about 2.5 minutes with 34 s of flight): late refreshes are expected, about one for each PSRAM walk. If there are
