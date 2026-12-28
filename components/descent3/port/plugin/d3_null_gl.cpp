@@ -16,10 +16,12 @@
 #include "HardwareInternal.h"
 #include "bitmap.h"
 #include "d3_draw.h"
+#include "d3_mix.h"
 #include "noinit.h"
 #include "d3_parts.h"
 #include "grdefs.h"
 #include "lightmap.h"
+#include "polymodel.h"
 #include "log.h"
 #include "NewBitmap.h"
 #include "renderer.h"
@@ -171,6 +173,13 @@ void gpu_BindTexture(int handle, int map_type, int slot) {
       holes[handle] = 0;
     GameBitmaps[handle].flags &= ~(BF_CHANGED | BF_BRAND_NEW);
   }
+#ifdef D3_PLAY
+  static int reads;
+  if (const int now = Lightmap_store_pageins + Model_store_pageins; now != reads) {
+    reads = now;
+    d3_mix_more();
+  }
+#endif
   if (same || !data)
     return;
   d3_null.binds++;

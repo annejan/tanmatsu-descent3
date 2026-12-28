@@ -100,7 +100,9 @@ void d3_mix_frame(int blocks) {
 #ifdef D3_PLAY
 // The speaker takes the sound at its own pace, so the blocks of a picture are what it lacks, not what the clock says. A
 // sum is ready up to one picture after it is asked for, and must last until the next one: that is the level to hold.
+static bool own_pace; // the speaker's, not a fixed step
 int d3_mix_blocks() {
+  own_pace = true;
   static int64_t before;
   static float longest = 40000; // microseconds between two pictures, falls back slowly after a long one
   const int64_t now = d3_host_us();
@@ -113,6 +115,18 @@ int d3_mix_blocks() {
   return lacks <= 0 ? 0 : std::min((lacks + BLOCK / 2 - 1) / (BLOCK / 2), +BLOCKS);
 }
 void d3_mix_menu() { d3_mix_frame(d3_mix_blocks()); }
+// A picture with many textures and models to read takes up to 400 ms, and more than the ring holds between two pictures
+void d3_mix_more() {
+  constexpr int LITTLE = D3_SOUND_RATE * 60 / 1000, ENOUGH = D3_SOUND_RATE * 120 / 1000;
+  if (!own_pace || d3_host_sound_waiting() >= LITTLE)
+    return;
+  d3_mix_finish(); // the sum of this picture, if core 1 did not come to it
+  const int lacks = ENOUGH - d3_host_sound_waiting();
+  if (lacks <= 0)
+    return;
+  d3_mix_frame(std::min((lacks + BLOCK / 2 - 1) / (BLOCK / 2), +BLOCKS));
+  d3_mix_finish();
+}
 #endif
 uint32_t d3_mix_us() { return us; }
 uint32_t d3_mix_hash() { return hash; }

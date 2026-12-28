@@ -110,7 +110,12 @@ void d3_host_profile(bool on) {
     fclose(f);
   }
 }
-void d3_host_io(char) {}
+void d3_host_io(char mark) { // D3_SLOW_US: a read, seek or open takes so much longer, as on a card
+  static const int us = getenv("D3_SLOW_US") ? atoi(getenv("D3_SLOW_US")) : 0;
+  static const int from = getenv("D3_SLOW_FROM") ? atoi(getenv("D3_SLOW_FROM")) : 0; // seconds after the start
+  if (us && mark && d3_host_us() >= from * 1000000ll)
+    usleep(us);
+}
 void d3_host_status(const char *) {}
 void *d3_host_fast_memory(size_t n) { return calloc(1, n); }
 static pthread_t other_core;

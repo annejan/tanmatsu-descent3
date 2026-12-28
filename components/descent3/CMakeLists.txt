@@ -44,6 +44,7 @@ if(D3_PLAY)
     if(D3_KEYS_TEST)
         set_source_files_properties(port/play/d3_keys.c port/app/d3_app.c port/plugin/d3_main.cpp
                                     PROPERTIES COMPILE_DEFINITIONS D3_KEYS_TEST=1)
+        set_property(SOURCE port/play/d3_sound.c APPEND PROPERTY COMPILE_DEFINITIONS D3_KEYS_TEST=1)
     endif()
     target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_PLAY=1 $<$<BOOL:${D3_RELEASE}>:D3_RELEASE=1>)
 endif()

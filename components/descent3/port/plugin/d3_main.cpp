@@ -23,6 +23,7 @@
 #include "descent.h"
 #include "d3_draw.h"
 #include "d3_mix.h"
+#include "ssl_lib.h"
 #include "d3_host.h"
 #include "d3_parts.h"
 #include "init.h"
@@ -421,7 +422,13 @@ void scout_game_frame(void (*frame)()) {
     d3_mix_frame(owed / 16);
     owed %= 16;
   }
+#ifdef D3_PLAY
+  Bitmap_after_pagein = Sound_in_read = d3_mix_more;
   frame();
+  Bitmap_after_pagein = Sound_in_read = nullptr; // not in a level's load
+#else
+  frame();
+#endif
   const int64_t t1 = d3_host_us();
 #ifndef __riscv
   const long long i1 = instructions();
@@ -446,6 +453,18 @@ void scout_game_frame(void (*frame)()) {
     fprintf(frames_file, " | %u %u %u %u\n", b.gl.polys - a.gl.polys, b.gl.drawn - a.gl.drawn, b.gl.binds - a.gl.binds,
             (unsigned)((b.io.bytes - a.io.bytes) / 1024));
   }
+#if defined(D3_PLAY) && (defined(D3_KEYS_TEST) || !defined(__riscv))
+  if (us > 90000) { // beside the speaker's gaps (play/d3_sound.c)
+    const Sums b = now_sums();
+    const int now = b.tex + b.lm + b.models;
+    char what[160];
+    int n = 0;
+    for (int i = 0; i < P_COUNT; i++)
+      n += snprintf(what + n, sizeof what - n, " %u", (unsigned)((part_ticks[i] - p0[i]) / ticks_per_us / 1000));
+    say("long: %u ms up to %u; parts%s; %u kB, read again so far %d", (unsigned)(us / 1000), (unsigned)(t1 / 1000), what,
+        (unsigned)((b.io.bytes - a.io.bytes) / 1024), now);
+  }
+#endif
   views = scout_views;
   game_frames++;
   if (d3_host_us() - ten_at >= 10000000) {

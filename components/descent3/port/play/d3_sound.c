@@ -27,6 +27,29 @@ static atomic_uint gaps, taken;
 static atomic_uint step = (unsigned)((uint64_t)D3_SOUND_RATE * 65536 / TPK_AUDIO_SAMPLE_RATE);  // 16.16
 static atomic_uint rate;
 
+#if defined(D3_KEYS_TEST) || !defined(ESP_PLATFORM)
+#define GAPS 64  // the test's log says when each gap began and how long it was
+static struct {
+    unsigned at_ms, ms;
+} gap[GAPS];
+static atomic_uint gaps_ended;
+static void        gap_log(void) {
+    static unsigned told;
+    for (const unsigned n = atomic_load(&gaps_ended); told != n; told++) {
+        ESP_LOGI(TAG, "gap at %u ms for %u ms", gap[told % GAPS].at_ms, gap[told % GAPS].ms);
+    }
+}
+static void gap_ends(int64_t since) {
+    const unsigned n = atomic_load(&gaps_ended);
+    gap[n % GAPS].at_ms = (unsigned)(since / 1000);
+    gap[n % GAPS].ms    = (unsigned)((esp_timer_get_time() - since) / 1000);
+    atomic_store(&gaps_ended, n + 1);
+}
+#else
+#define gap_log()
+#define gap_ends(since)
+#endif
+
 static void count_rate(int frames) {
     static int64_t  from;
     static unsigned calls, count;
@@ -54,11 +77,15 @@ static void fill(int16_t* out, int frames) {
     static unsigned at;             // 16 bits: between the frame before and the next one
     static int      a[2], b[2];     // the frame before, the next one
     static bool     dry = true;
+    static int64_t  dry_since;
     const unsigned  h   = atomic_load_explicit(&head, memory_order_acquire);
     const unsigned  by  = atomic_load(&step);
     unsigned        t   = atomic_load_explicit(&tail, memory_order_relaxed);
     if (dry && h - t >= RESUME) {
         dry = false;
+        if (dry_since != 0) {
+            gap_ends(dry_since);
+        }
     }
     for (int i = 0; i < frames; i++) {
         at += by;
@@ -70,7 +97,8 @@ static void fill(int16_t* out, int frames) {
                 b[0] = s[0], b[1] = s[1];
             } else {
                 if (!dry) {
-                    dry = true;
+                    dry       = true;
+                    dry_since = esp_timer_get_time();
                     atomic_fetch_add(&gaps, 1);
                 }
                 b[0] = b[0] * 31 / 32, b[1] = b[1] * 31 / 32;  // no click
@@ -155,4 +183,5 @@ void d3_sound_log(void) {
     ESP_LOGI(TAG, "codec at %u Hz (asked for %d), %u frames since the last line, %u wait, %u gaps, volume %d", atomic_load(&rate),
              TPK_AUDIO_SAMPLE_RATE, now - last, (unsigned)d3_host_sound_waiting(), atomic_load(&gaps), tpk_audio_get_volume());
     last = now;
+    gap_log();
 }
