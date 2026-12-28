@@ -46,7 +46,7 @@ def save_and_load(slot, name):
     p('bar L 5000', 'wait 1500', f'note {name} after more shots')
     p('key 38 down', 'tap 3d', 'key 38 up', 'wait 3000')
     p(*[f'tap {DOWN}'] * slot)
-    p(f'tap {ENTER}', 'wait 2500', f'pic load{slot}', 'mark', f'tap {ENTER}', 'until stores: models @90', 'until view 1 @60', 'wait 2000')
+    p(f'pic load{slot}', 'mark', f'tap {ENTER}', 'until stores: models @90', 'until view 1 @60', 'wait 2000')
     p(f'note {name} after the load', f'pic loaded{slot}')
 
 
