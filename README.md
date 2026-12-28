@@ -15,17 +15,18 @@ Pictures of the same engine on a PC, at the badge's 400x240, each pixel drawn tw
 
 | Level | Pictures a second (average) | Lowest free memory |
 |---|---|---|
-| 1 | 24 | 8.8 MB |
+| 1 | 28 | 8.8 MB |
 | 6 | 19 | 7.8 MB |
 | 7 | 24 | about 8 MB |
-| 8, the heaviest one measured | 12 to 20 | 3.9 MB, while a saved game loads |
-| 9 | 17 | 7.8 MB |
+| 8, the heaviest one measured | 15 to 16 | 3.7 MB, while a saved game loads |
+| 9 | 19 | 7.8 MB |
 | 10 | 14 to 18 | 5.9 MB |
 
-- The start takes about 90 seconds, until the main menu.
-- Saving takes 2 to 7 seconds. Loading a saved game takes 20 to 46 seconds. Both were run by script in levels 1, 6, 7, 8
+- The start takes 80 to 95 seconds, until the main menu.
+- Saving takes 2 to 10 seconds. Loading a saved game takes 20 to 46 seconds. Both were run by script in levels 1, 6, 7, 8
   and 10. A save of level 1 was also loaded in level 2.
 - A person flew the training mission and level 1 with the keyboard, a USB mouse and a USB gamepad, with sound and music.
+  Saving and loading by hand worked too.
 - On a PC, a script flew every level of the campaign and the two secret ones with the same engine. On the badge, levels 2
   to 5 and 11 to 15 were **not** flown. A script ended levels 1 and 8 there and went on to the next one, but no level was
   played to its end by its goals on the badge yet, and nobody has played the campaign to its end.
