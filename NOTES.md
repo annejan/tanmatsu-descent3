@@ -497,7 +497,18 @@ Levels 5 and 12 have no briefing, so nothing comes between the results and the l
 
 **Not explained:** once in about 47 starts on the PC the briefing of level 1 closed at once, and the level started. The Enter key that ends the
 training mission was still down then. 28 more starts, 18 of them with three programs on each core, did not show it again. A player loses that
-briefing only, and Shift+Tab shows it. The key script now goes on in that case (`leave`).
+briefing only, and Shift+Tab shows it. The key script now goes on in that case (`leave`). Read again for 15 minutes: Enter clicks only a
+focused button, the time of a mouse button starts at zero, and nothing in the key list sends "next" except Space and Right. No cause found.
+
+**The gaps in the sound.** The ring holds what the longest recent picture took, times 1.5, and 20 ms; that is 80 ms when pictures are
+short. A picture that reads the card takes 100 to 390 ms. Measured frames of the badge (`work/slot5`) played through that rule
+(`tools/soundgaps.py`) give the gaps, and each one belongs to a long picture: textures and models that come into sight, or a sound that
+starts and is read whole (624 kB for one in level 1). It is no tick of the game and not the speech stream. The largest silence in
+that replay was 378 ms, but the longest ones there are the measuring build's own pictures on the card.
+Now the mixer also runs inside the picture: after each texture that is read again and between pieces of 64 kB of a long sample
+(patch 0054, `d3_mix_more()`). On the PC with a card made slow (`D3_SLOW_US=4000`), the same flight went from 5 gaps with about 500 ms
+of silence to none or one of 11 ms. With fixed steps the sound in levels 1 and 8 is the same, number for number. Not yet measured on the
+badge: the variant logs `gap at … for …` and `long: …`. A level's load and the start of the app keep their silence.
 
 ### Plan of the next slot: a large level ends on the badge
 
@@ -508,7 +519,8 @@ more difference now: at `level end` its engine sets the game state that a level'
 2. Level 8 by the level list; 60 s of flight at 18 pictures a second or more; the save has the end mark; the energy after the load is the saved one.
 3. Level 8 ends: results, the first page and eight steps further, then level 9 loads and flies 30 s.
 4. The lowest free PSRAM stays above 2 MB in all of this, and every page's pictures are there.
-5. No more than 4 gaps in the sound a minute in flight (3.2 were measured in level 1 at 13:08).
+5. At most 5 gaps in the sound for both flights together. The run at 13:08 had 8 in level 1 alone, so it missed this. The bar
+   stays. Gaps at the test's own pictures (`keys: pic`, one read or write of the card each) are counted apart.
 6. The untouched release files come to the main menu in at most 95 s; the owner's files and the play build are as before.
 
 ## Release, begun on 2026-12-28
