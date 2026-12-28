@@ -423,6 +423,8 @@ One script of six minutes at volume 0, no crash: level 8 save, load, flight, sav
 | saves | 2 of 2 | 1 of 1 | 1 of 1 |
 | from the save to play again by a load | 37 s | 42 s | 28 s |
 
+- The first 53 game states of the run (all of level 8 and the start of level 10, saves and loads included) are the simulator's; it reached its time
+  limit there, so the other 48 are not compared.
 - Lowest free PSRAM of the whole run: 5.2 MB, at the second save in level 8.
 - Below the bar of 20 pictures a second in these short flights: level 8 with 19.5 (20.4 over 501 pictures in the slot before) and level 10
   with 14.2 (18.3 over 201 pictures before). A short flight right after a load has more reads from the card in it.
@@ -444,6 +446,8 @@ No release goes out before a person has saved, loaded and played a later level o
 - The app says which file of the game is missing (`files_there()`).
 - Three headers that upstream's CMake writes are kept in `components/descent3/port/generated/`; SDL's headers come at a fixed commit, no
   longer from the PC's `/usr/include`.
+- Checked on the PC: the owner's steps by keys with the new library give the same warnings and pictures as with the old one; the release engine
+  comes to its menu on the simulator; `tools/reuse-check.sh` passes.
 - To do before a release: the release build on the badge (its search in the app's folder and the message for a missing file have not run
   there), the GOG edition, the owner's play test, the repository on GitHub with one run of the workflow, a picture or two for the app's page.
 
@@ -527,3 +531,5 @@ No release goes out before a person has saved, loaded and played a later level o
 - Code of which only one part is needed at a time (a level's script) can be an overlay of a plugin: same address for all, `--no-check-sections`, the sections chosen by the namespace in their names, constructors run at each load, and a check that no relocation from outside names it. 1.1 MB of PSRAM in every level. Source: plugin/link_plugin.py, tools/overlayrefs.py. Badge: yes. Belongs: storage-memory.md.
 - Give a test its own folder for pilots and saves by a setting (D3_USER), so a scripted run on the badge cannot touch the player's. Source: d3_stubs.cpp SDL_GetPrefPath(). Badge: yes. Belongs: diagnostics.md.
 - After a crash the app starts again and a scripted run opens its log file anew, so the frames of the crash are gone. Fetch the system log, which rotates, and give a run's log a name that the next start does not reuse. Source: work/play2. Badge: yes. Belongs: diagnostics.md.
+- When an engine finds its script modules through a library file made for the PC, look at what is in it before you ask the player to copy it. Descent 3's `d3-linux.hog` was 20.7 MB, 19.4 MB of it x86 modules that a plugin with the scripts inside never loads: the same list with empty modules is 1.3 MB, small enough to ship with the app. Give it a name of its own, so the file in the player's game folder cannot take its place. Source: tools/mkhog.py. Badge: no, PC only. Belongs: releasing.
+- A port whose engine is a patched clone in an ignored folder does not build for anyone else. Fetch it with a script at one commit and apply `patches/` there (`git fetch --depth 1 origin <commit>`), and test it with a fresh clone of the repository: that found headers taken from an old CMake folder and from the PC's `/usr/include`. Source: tools/getengine.sh. Badge: no. Belongs: scaffold/build.md.

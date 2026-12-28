@@ -11,7 +11,7 @@ Descent 3 (Outrage Entertainment, 1999) on the [Tanmatsu](https://tanmatsu.cloud
 |---|---|---|
 | 1 | 24 | 8.8 MB |
 | 6 | 19 | 7.8 MB |
-| 7 | 24 | not measured apart |
+| 7 | 24 | about 8 MB |
 | 8, the heaviest one measured | 20 | 5.0 MB |
 | 10 | 14 to 18 | 5.9 MB |
 
