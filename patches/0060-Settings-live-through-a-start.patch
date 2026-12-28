@@ -1,0 +1,291 @@
+From 7cf1e5c8f7c0d1f66e6d4db7a20636216869244c Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Tue, 29 Dec 2026 00:05:09 +0100
+Subject: [PATCH] Settings live through a start
+
+SaveGameSettings() kept them in memory only: the file was written by a destructor, which never runs when the app leaves for the launcher. Now they are written each time that they are saved, whole beside the old file first. A stored resolution that is not in the list is not used, -1 can be read again, and values that are not in the file keep their defaults.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ Descent3/config.cpp     |   4 +-
+ Descent3/init.cpp       |   7 ++-
+ lib/appdatabase.h       |   3 ++
+ lib/linux/lnxdatabase.h |   2 +
+ linux/lnxdata.cpp       |   2 +
+ linux/registry.cpp      | 104 ++++++++++++++++++++++++----------------
+ linux/registry.h        |   7 +--
+ 7 files changed, 81 insertions(+), 48 deletions(-)
+
+diff --git a/Descent3/config.cpp b/Descent3/config.cpp
+index c80b239..fbdbab4 100644
+--- a/Descent3/config.cpp
++++ b/Descent3/config.cpp
+@@ -429,8 +429,8 @@ void ConfigureDisplayResolutions() {
+   }
+ 
+   int tmp;
+-  if (!Database->read_int("RS_resolution", &tmp)) {
+-    // Only override resolution id if the value was not found in the settings
++  if (!Database->read_int("RS_resolution", &tmp) || tmp < 0 || tmp >= static_cast<int>(Video_res_list.size())) {
++    // Only override resolution id if the value was not found in the settings, or if it is not in this list
+     Current_video_resolution_id = Default_resolution_id;
+   }
+ 
+diff --git a/Descent3/init.cpp b/Descent3/init.cpp
+index d7fc144..1f19061 100644
+--- a/Descent3/init.cpp
++++ b/Descent3/init.cpp
+@@ -1228,6 +1228,9 @@ void SaveGameSettings() {
+   Database->write("GAME_base_directory", PATH_TO_CSTR(config_base_directory),
+                   strlen(PATH_TO_CSTR(config_base_directory)) + 1);
+   Database->write("Language", locdb->GetLanguage().c_str(), strlen(locdb->GetLanguage().c_str()) + 1);
++
++  // Now, and not only when the program ends in the usual way
++  Database->save();
+ }
+ 
+ /*
+@@ -1340,6 +1343,7 @@ void LoadGameSettings() {
+   Database->read_int("RoomLeveling", &Default_player_room_leveling);
+   Database->read("Specmapping", &Detail_settings.Specular_lighting);
+   Database->read("RS_bitdepth", &Render_preferred_bitdepth, sizeof(Render_preferred_bitdepth));
++  tempint = Current_video_resolution_id;
+   Database->read_int("RS_resolution", &tempint);
+   if (tempint >= 0 && tempint < std::size(Video_res_list))
+     Current_video_resolution_id = tempint;
+@@ -1363,7 +1367,7 @@ void LoadGameSettings() {
+   // force feedback stuff
+   Database->read("EnableJoystickFF", &D3Use_force_feedback);
+   Database->read("ForceFeedbackAutoCenter", &D3Force_auto_center);
+-  uint8_t force_gain;
++  uint8_t force_gain = 100;
+   Database->read("ForceFeedbackGain", &force_gain, sizeof(force_gain));
+   if (force_gain > 100)
+     force_gain = 100;
+@@ -1389,6 +1393,7 @@ void LoadGameSettings() {
+   Database->read("DetailFog", &Detail_settings.Fog_enabled);
+   Database->read("DetailCoronas", &Detail_settings.Coronas_enabled);
+   Database->read("DetailProcedurals", &Detail_settings.Procedurals_enabled);
++  tempint = Detail_settings.Object_complexity;
+   Database->read_int("DetailObjectComp", &tempint);
+   Detail_settings.Object_complexity = tempint;
+   if (Detail_settings.Object_complexity < 0 || Detail_settings.Object_complexity > 2)
+diff --git a/lib/appdatabase.h b/lib/appdatabase.h
+index bd0b71a..3102890 100644
+--- a/lib/appdatabase.h
++++ b/lib/appdatabase.h
+@@ -82,6 +82,9 @@ public:
+   virtual bool write(const char *label, const char *entry, int entrylen) = 0;
+   virtual bool write(const char *label, int entry) = 0;
+ 
++  // writes all records to the disk, if they are kept in a file
++  virtual bool save() { return true; }
++
+   // get the current user's name.
+   virtual void get_user_name(char *buffer, size_t *size) = 0;
+ };
+diff --git a/lib/linux/lnxdatabase.h b/lib/linux/lnxdatabase.h
+index bae181d..9493176 100644
+--- a/lib/linux/lnxdatabase.h
++++ b/lib/linux/lnxdatabase.h
+@@ -63,6 +63,8 @@ public:
+   virtual bool write(const char *label, const char *entry, int entrylen);
+   virtual bool write(const char *label, int entry);
+ 
++  bool save() override;
++
+   // get the current user's name.
+   virtual void get_user_name(char *buffer, size_t *size);
+ };
+diff --git a/linux/lnxdata.cpp b/linux/lnxdata.cpp
+index d9a19c9..e790776 100644
+--- a/linux/lnxdata.cpp
++++ b/linux/lnxdata.cpp
+@@ -102,6 +102,8 @@ oeLnxAppDatabase::~oeLnxAppDatabase() {
+   LOG_ERROR << "Can't Export Database Since It's Not There!";
+ }
+ 
++bool oeLnxAppDatabase::save() { return database && database->Export(); }
++
+ CRegistry *oeLnxAppDatabase::GetSystemRegistry() { return database; }
+ 
+ // Record functions
+diff --git a/linux/registry.cpp b/linux/registry.cpp
+index 1eb6b29..2ef99dd 100644
+--- a/linux/registry.cpp
++++ b/linux/registry.cpp
+@@ -52,6 +52,7 @@
+ #include <cstring>
+ #include <cctype>
+ #include <sstream>
++#include <string>
+ #include "log.h"
+ #include "registry.h"
+ 
+@@ -61,11 +62,7 @@
+ 
+ // Convert a string that represents a hex value into an int
+ int hextoi(char *hexstring) {
+-  int value;
+-  std::stringstream ss;
+-  ss << std::hex << hexstring;
+-  ss >> value;
+-  return value;
++  return (int)strtoul(hexstring, nullptr, 16); // a stream refuses FFFFFFFF, which is how -1 is written
+ }
+ 
+ // Removes whitespace from the start of the given string.
+@@ -183,50 +180,72 @@ void CRegistry::DestroyRecord(tRecord *record) {
+   free(record);
+ }
+ 
+-void CRegistry::Export() {
+-  tKey *curr, *next;
+-  curr = next = root;
+-  FILE *file;
+-  file = fopen(name, "wt");
++// The last line of a whole file. Import() skips it, as the versions before it did: it is no key and no record.
++static const char FILE_END[] = "; whole\n";
++
++static bool read_text(const std::string &name, std::string &text) {
++  FILE *file = fopen(name.c_str(), "rb");
+   if (!file)
+-    return;
+-  while (curr) {
+-    next = curr->next;
+-    ExportKey(curr, file);
+-    curr = next;
+-  }
++    return false;
++  char block[512];
++  size_t n;
++  text.clear();
++  while ((n = fread(block, 1, sizeof(block), file)) > 0)
++    text.append(block, n);
+   fclose(file);
++  return true;
+ }
+ 
+-void CRegistry::ExportKey(tKey *key, FILE *file) {
+-  tRecord *curr, *next;
+-  curr = next = key->records;
+-  // write out name
+-  char buffer[256+16];
+-  snprintf(buffer, sizeof(buffer), "[%s]\n", key->name);
+-  fputs(buffer, file);
+-  while (curr) {
+-    next = curr->next;
+-    ExportRecord(curr, file);
+-    curr = next;
++static bool is_whole(const std::string &text) {
++  const size_t n = sizeof(FILE_END) - 1;
++  return text.size() >= n && !text.compare(text.size() - n, n, FILE_END);
++}
++
++static bool write_text(const std::string &name, const std::string &text) {
++  FILE *file = fopen(name.c_str(), "wb");
++  if (!file)
++    return false;
++  const bool ok = fwrite(text.data(), 1, text.size(), file) == text.size();
++  return !fclose(file) && ok;
++}
++
++// First whole as NAME.new, then as NAME: a cut in the power leaves one of the two whole, and Import() takes that one.
++bool CRegistry::Export() {
++  std::string text, there;
++  for (const tKey *key = root; key; key = key->next)
++    ExportKey(key, text);
++  text += FILE_END;
++  if (read_text(name, there) && there == text)
++    return true;
++  const std::string fresh = std::string(name) + ".new";
++  if (!write_text(fresh, text) || !write_text(name, text)) {
++    LOG_ERROR.printf("REGISTRY: Unable to write %s", name);
++    return false;
+   }
++  remove(fresh.c_str());
++  LOG_INFO.printf("REGISTRY: Wrote %s", name);
++  return true;
++}
++
++void CRegistry::ExportKey(const tKey *key, std::string &text) {
++  text += std::string("[") + key->name + "]\n";
++  for (const tRecord *record = key->records; record; record = record->next)
++    ExportRecord(record, text);
+ }
+ 
+-void CRegistry::ExportRecord(tRecord *record, FILE *file) {
+-  int *dw;
+-  char *st;
+-  char buffer[512];
++void CRegistry::ExportRecord(const tRecord *record, std::string &text) {
++  char buffer[600];
+   switch (record->type) {
+-  case REGT_STRING: {
+-    st = (char *)record->data;
+-    snprintf(buffer, sizeof(buffer), "\"%s\"=\"%s\"\n", record->name, st);
+-  } break;
+-  case REGT_DWORD: {
+-    dw = (int *)record->data;
+-    snprintf(buffer, sizeof(buffer), "\"%s\"=dword:%X\n", record->name, *dw);
+-  } break;
+-  };
+-  fputs(buffer, file);
++  case REGT_STRING:
++    snprintf(buffer, sizeof(buffer), "\"%s\"=\"%s\"\n", record->name, (const char *)record->data);
++    break;
++  case REGT_DWORD:
++    snprintf(buffer, sizeof(buffer), "\"%s\"=dword:%X\n", record->name, *(const int *)record->data);
++    break;
++  default:
++    return;
++  }
++  text += buffer;
+ }
+ 
+ bool CRegistry::Import() {
+@@ -234,7 +253,8 @@ bool CRegistry::Import() {
+   char newbuff[500];
+   FILE *file;
+   char *ptr;
+-  file = fopen(name, "rt");
++  std::string fresh = std::string(name) + ".new", text;
++  file = fopen(read_text(fresh, text) && is_whole(text) ? fresh.c_str() : name, "rt");
+   if (!file) {
+     LOG_ERROR.printf("REGISTRY: Unable to import %s", name);
+     return false;
+diff --git a/linux/registry.h b/linux/registry.h
+index fd4ef9a..c6724fb 100644
+--- a/linux/registry.h
++++ b/linux/registry.h
+@@ -50,6 +50,7 @@
+ #define REGT_DWORD 1
+ 
+ #include <stdio.h>
++#include <string>
+ 
+ struct tRecord {
+   char name[MAX_RECORD_NAME];
+@@ -68,7 +69,7 @@ class CRegistry {
+ public:
+   CRegistry(const char *name);
+   ~CRegistry();
+-  void Export();
++  bool Export();
+   bool Import();
+   void CreateKey(const char *name);
+   bool LookupKey(const char *name);
+@@ -82,8 +83,8 @@ private:
+   void Destroy(void);
+   void DestroyKey(tKey *key);
+   void DestroyRecord(tRecord *record);
+-  void ExportKey(tKey *key, FILE *file);
+-  void ExportRecord(tRecord *record, FILE *file);
++  void ExportKey(const tKey *key, std::string &text);
++  void ExportRecord(const tRecord *record, std::string &text);
+   char name[MAX_RECORD_NAME];
+   tKey *root;
+   tKey *currentkey;
+-- 
+2.98.0
+

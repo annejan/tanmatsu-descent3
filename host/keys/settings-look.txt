@@ -1,0 +1,30 @@
+# settings.sh, second start: the same look.
+until Pilot To Use @150
+wait 5000
+note look
+tap 18
+wait 1200
+pic look-1-video
+tap e050
+wait 300
+tap 1c
+wait 1200
+pic look-2-detail
+tap e050
+wait 300
+tap 1c
+wait 1200
+pic look-3-sound
+tap e050
+wait 300
+tap 1c
+wait 1200
+pic look-4-general
+tap e050
+wait 300
+tap 1c
+wait 1200
+pic look-5-hud
+tap 1
+wait 1500
+power
