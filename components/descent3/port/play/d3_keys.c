@@ -6,6 +6,8 @@
 // Pilots and saves are in keytest/user, away from the player's. keytest/result.txt gets the outcome. One step a line:
 //   wait <ms>             until <text> [@<s>]     the engine's log has a new line with this text; else the test ends
 //   mark                  the next "until" looks at lines from here on
+//   leave <hex> <text> @<s>  taps the key, unless the text came since the mark, and waits for the text: to leave a
+//                         briefing that may have closed by itself
 //   key <hex> down|up     tap <hex> [<ms>]        PC set 1
 //   bar L|M|R [<ms>]      type <text>             power          the power button
 //   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
@@ -69,7 +71,7 @@ static void   pause_ms(int ms) {
 
 static bool until(const char* text, int seconds) {
     const int64_t end = d3_host_us() + seconds * 1000000ll;
-    while (d3_host_us() < end) {
+    do {
         const unsigned n = atomic_load(&lines_in);
         if (n - lines_seen > LINES) {
             lines_seen = n - LINES;
@@ -80,7 +82,7 @@ static bool until(const char* text, int seconds) {
             }
         }
         pause_ms(1);
-    }
+    } while (d3_host_us() < end);
     return false;
 }
 
@@ -183,6 +185,18 @@ static bool step(char* line) {
         if (!until(line + 6, ms)) {
             say("NEVER CAME in %d s: %s", ms, line + 6);
             return false;
+        }
+    } else if (sscanf(line, "leave %x %99[^@]@%d", &n, a, &ms) == 3) {
+        a[strcspn(a, "\r\n")] = 0;
+        a[strlen(a) - 1] = 0;  // the space before the @
+        if (until(a, 0)) {
+            say("it was left before the key: %s", a);
+        } else {
+            tap(n, 100);
+            if (!until(a, ms)) {
+                say("NEVER CAME in %d s: %s", ms, a);
+                return false;
+            }
         }
     } else if (sscanf(line, "key %x %7s", &n, b) == 2) {
         scancode(n, b[0] == 'd');

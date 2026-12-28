@@ -495,6 +495,10 @@ Also run on the PC: the page back and forth, objectives, automap (levels 8 and 1
 the game shows no film (there is none in the port) and comes back to the main menu. A save cannot be made at the results or in the TelCom.
 Levels 5 and 12 have no briefing, so nothing comes between the results and the load there.
 
+**Not explained:** once in about 47 starts on the PC the briefing of level 1 closed at once, and the level started. The Enter key that ends the
+training mission was still down then. 28 more starts, 18 of them with three programs on each core, did not show it again. A player loses that
+briefing only, and Shift+Tab shows it. The key script now goes on in that case (`leave`).
+
 ### Plan of the next slot: a large level ends on the badge
 
 Written before the run. The release files of the last commit, and the variant with `KEYS_TEST=1` and the keys of `tools/mkkeys.py 15 60 8`. The variant has one

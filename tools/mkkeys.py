@@ -52,21 +52,20 @@ def save_and_load(slot, name):
 
 p('until Found 0 pilots @150', 'note menu', 'wait 5000', 'type badge', f'tap {ENTER}', 'wait 3000', *[f'tap {DOWN}'] * 3,
   f'tap {ENTER}', 'wait 5000', 'pic mainmenu', f'tap {ENTER}', 'until ship: @90', 'wait 2000', f'tap {ESC}', 'until Game paused @20',
-  'wait 2000', f'tap {ENTER}', 'until rend_width=640 @60', 'wait 6000', 'pic briefing', f'tap {ESC}',
-  'until stores: models @90', 'until view 1 @60', 'wait 1500')
+  'wait 2000', 'mark', f'tap {ENTER}', 'wait 8000', 'pic briefing', f'leave {ESC} stores: models @90', 'until view 1 @60', 'wait 1500')
 p('type burgergod', 'wait 1000', 'pic code1')
 fly(one, 'level 1')
 if one > 60:
     save_and_load(0, 'level 1')
-p('type moreclang', 'wait 3000', *[f'tap {DOWN}'] * (level - 1), 'pic levels', f'tap {ENTER}', 'wait 15000', 'note debriefing',
-  'pic debriefing', 'mark', f'tap {ESC}', 'until stores: models @120', 'until view 1 @90', 'wait 1500')
+p('type moreclang', 'wait 3000', *[f'tap {DOWN}'] * (level - 1), 'pic levels', 'mark', f'tap {ENTER}', 'wait 15000', 'note debriefing',
+  'pic debriefing', f'leave {ESC} stores: models @120', 'until view 1 @90', 'wait 1500')
 fly(two, f'level {level}')
 save_and_load(1, f'level {level}')
 # The end of the level as its script says it, the results, every page of what comes then, and the next level
 p('level end', 'wait 6000', 'note results', 'pic results', 'mark', 'bar M 80', 'wait 12000', 'note page 0', 'pic page0')
 for n in range(1, 9):
     p(f'tap {RIGHT} 60', 'wait 2000', f'note page {n}', f'pic page{n}')
-p('mark', f'tap {ESC}', 'until stores: models @120', 'until view 1 @90', 'wait 1500')
+p(f'leave {ESC} stores: models @120', 'until view 1 @90', 'wait 1500')
 fly(30, f'level {level + 1}')
 p('power')
 print('\n'.join(out))
