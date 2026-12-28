@@ -21,10 +21,10 @@ profile that shows a way there.
   `STACK_INTERNAL_KB=100` asks for the engine's stack in internal RAM.
 - Sounds in `levels.tgz` are zeros of the right length, and textures only of the two levels. It is not a game folder.
 
-Slot, with `B=/home/annejan/Projects/tanmatsu-homm2/badgelink/tools/badgelink.sh` and
-`S=/home/annejan/Projects/tanmatsu-descent3/work/slot` (the tanmatsu MCP tools do the same):
+Slot, with `B=~/Projects/tanmatsu-homm2/badgelink/tools/badgelink.sh` and
+`S=~/Projects/tanmatsu-descent3/work/slot` (the tanmatsu MCP tools do the same):
 
-1. `$B appfs upload com.annejan.descent3 "Descent 3 engine test" 1 /home/annejan/Projects/tanmatsu-descent3/build/tanmatsu/application.bin`
+1. `$B appfs upload com.annejan.descent3 "Descent 3 engine test" 1 ~/Projects/tanmatsu-descent3/build/tanmatsu/application.bin`
 2. `$B fs mkdir /sd/descent3`, then `$B fs upload /sd/descent3/<file> $S/<file>` for `levels.tgz`, `d3.plg` and
    `autotest.txt`, and `$S/d3run-1.txt` as `/sd/descent3/d3run.txt`.
 3. `$B start com.annejan.descent3`. It unpacks once, plays level 1 and goes back to the launcher by itself.
@@ -132,7 +132,7 @@ polygons and 1.95 pictures of pixels a frame, level 1 612 and 2.77.
 
 ### Plan of the slot of 03:31 to 03:56 (done as written)
 
-`S=/home/annejan/Projects/tanmatsu-descent3/work/slot`, folder `/sd/descent3`. Each run: upload the file as `d3run.txt`,
+`S=~/Projects/tanmatsu-descent3/work/slot`, folder `/sd/descent3`. Each run: upload the file as `d3run.txt`,
 start, wait for the launcher, fetch `frames.txt` and `d3-log.txt`.
 
 | Step | Minutes |

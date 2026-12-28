@@ -5,6 +5,12 @@ Descent 3 (Outrage Entertainment, 1999) on the [Tanmatsu](https://tanmatsu.cloud
 [Descent Developers](https://github.com/DescentDevelopers/Descent3) keep. The badge draws every picture in software, at
 400x240 shown twice as large.
 
+| Level 12 | Level 8 |
+|---|---|
+| ![In the cockpit, in a hall with walls of lava](docs/level12.png) | ![In the cockpit, outside over snow](docs/level8.png) |
+
+Pictures of the same engine on a PC, at the badge's 400x240, each pixel drawn twice as wide and high, as on the panel.
+
 **Not released yet.** Measured on the badge with the builds of 27 and 28 December 2026, in flights by script:
 
 | Level | Pictures a second (average) | Lowest free memory |

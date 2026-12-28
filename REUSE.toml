@@ -26,6 +26,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
 SPDX-License-Identifier = "CC0-1.0"
 
+# Two pictures of the running game, for the README; not in the app.
+[[annotations]]
+path = "docs/level*.png"
+precedence = "override"
+SPDX-FileCopyrightText = "1999 Outrage Entertainment and the owners of Descent 3"
+SPDX-License-Identifier = "LicenseRef-Descent3-Screenshots"
+
 # The licence texts. metadata/LICENSE is written by tools/mklicense.sh: the overview and the text of every licence of a
 # part of the app and the engine.
 [[annotations]]

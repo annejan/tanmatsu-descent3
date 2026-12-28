@@ -28,7 +28,7 @@ The compiler's libraries                                          GPL-3.0-or-lat
 
 No file of the game is in the app.
 T
-    for f in LICENSES/*.txt; do
+    for f in LICENSES/[A-KM-Z]*.txt; do  # not LicenseRef: the pictures are not in the app
         printf '\n================================================================\n%s\n' "$(basename "$f" .txt)"
         printf '================================================================\n\n'
         cat "$f"

@@ -1,0 +1,2 @@
+Pictures of the game Descent 3, taken from the running game. What they show (textures, models, cockpit) belongs to the
+owners of Descent 3. They are here to show what this port looks like. The licence of this repository does not cover them.
