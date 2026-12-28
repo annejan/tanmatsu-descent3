@@ -750,6 +750,19 @@ Pad: in an older log the same pad, in from the start, counted as "there" from it
 0.1.0 fits a pad that nobody touched. The first report marks the pad as there and gives its buttons in the same step, so the first press counts:
 read in the code, not seen on the badge.
 
+### The menus of 0.1.1 on the badge, 2026-12-28, by script (test build of a3bad78)
+
+- One pilot on the card: the log says that it was taken, and the main menu was there 90 s after the start, with NEW GAME lit.
+- The script went through the menu by keys and by the pad's buttons, PILOTS, level 1, "Abort mission", back, and Quit to the launcher. The 11
+  pictures show the pages and the lit controls of the PC run. No refresh of the panel was late (0 of 10531). Lowest free PSRAM: 10.2 MB.
+- 30 keys came in and the game took 30. Enter was counted right (2 of 2 at the last count). The key task had priority 7 in every line.
+- A Stadia pad was plugged in from the start: the USB host named it at 6.4 s. Nobody pressed it.
+- The player's pilot, settings file and save, and the released plugin in the app's folder, are the same bytes as before the run.
+- Two differences from the PC. The NEW GAME list shows each mission twice, because `/sd/descent3` is in the list of base folders twice, as
+  additional folder and as the program's own. 0.1.0 has the same list of folders. The shield number has a percent sign behind it on the badge
+  and not on the PC; the cause is not looked for.
+- Not tested by this run: a press of the badge's own keys and a press on a real pad.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
