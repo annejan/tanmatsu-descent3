@@ -17,13 +17,6 @@ APP_REVISION ?= 1
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters
-# RELEASE=1: no log or console (sdkconfigs/release, which keeps the crash
-# record), in a build folder of its own, not used here.
-RELEASE ?= 0
-ifeq ($(RELEASE), 1)
-VARIANT := -release
-VARIANT_SDKCONFIG := ;sdkconfigs/release
-endif
 # PLAY=1: the game for a person, with keys and sound; without it the engine flies by script and measures. Its plugin goes
 # on the card as d3play.plg.
 PLAY ?= 0
@@ -33,6 +26,15 @@ VARIANT_SDKCONFIG := ;sdkconfigs/play
 APP_SLUG := com.annejan.descent3.play
 APP_TITLE := Descent 3
 PLAY_PARAMS := -DD3_PLAY=ON -DD3_PLUGIN_AREA_KB=7616
+endif
+# RELEASE=1: PLAY=1 for the app repository. It has its own name, finds its files in the app's folder too, and does not
+# read the tests' settings (d3play.txt). `make release` builds it and puts its files in dist/.
+RELEASE ?= 0
+ifeq ($(RELEASE), 1)
+VARIANT := -release
+VARIANT_SDKCONFIG := ;sdkconfigs/play
+APP_TITLE := Descent 3
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7616
 endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)
@@ -109,5 +111,14 @@ fullclean: clean
 	rm -rf build managed_components
 
 APP_EXECUTABLE ?= descent3.bin
+
+# What a player gets: the app, the engine that belongs to this one build of it, and the engine's own texts
+.PHONY: release
+release:
+	$(MAKE) build RELEASE=1
+	mkdir -p dist
+	cp build/$(DEVICE)-release/application.bin dist/descent3.bin
+	cp build/$(DEVICE)-release/d3.plg build/$(DEVICE)-release/d3-tanmatsu.hog dist/
+	cd dist && sha256sum descent3.bin d3.plg d3-tanmatsu.hog
 
 include port-kit/port-kit.mk

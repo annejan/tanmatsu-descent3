@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "bsp/device.h"
 #include "bsp/input.h"
@@ -278,9 +279,35 @@ static void unpack_progress(const char* name, unsigned percent) {
     d3_screen_progress("Unpacking the game files...", name, percent);
 }
 
+#ifdef D3_PLAY
+// What the player has to put on the card, and the engine's own library
+static bool files_there(char* error, size_t error_size) {
+    static const char* const files[] = {"d3.hog", "ppics.hog", "missions/d3.mn3", "missions/d3_2.mn3"};
+    char                     path[96];
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        snprintf(path, sizeof(path), D3_GAME_DIR "/%s", files[i]);
+        if (access(path, R_OK) != 0) {
+            snprintf(error, error_size, "A file of the game is missing:\n%s\n\nCopy it from your own copy of\nDescent 3. The app's page has the list.",
+                     path);
+            return false;
+        }
+    }
+    static const char* const dirs[] = {D3_APP_DIRS, D3_GAME_DIR};
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        snprintf(path, sizeof(path), "%s/" D3_LIBRARY, dirs[i]);
+        if (access(path, R_OK) == 0) {
+            return true;
+        }
+    }
+    snprintf(error, error_size, "A file of the app is missing:\n" D3_LIBRARY "\n\nCopy it to the folder\n" D3_GAME_DIR);
+    return false;
+}
+#endif
+
 static void game_main(void* arg) {
     (void)arg;
     game_task = xTaskGetCurrentTaskHandle();
+    mkdir(D3_GAME_DIR, 0777);
     mkdir(D3_GAME_DIR "/tmp", 0777);
     mkdir(D3_GAME_DIR "/user", 0777);
     // The card folder comes as one .tgz (tools/cardfolder.py)
@@ -293,6 +320,11 @@ static void game_main(void* arg) {
         ESP_LOGI(TAG, "Unpacked %d archives in %d s", unpacked, (int)((esp_timer_get_time() - t0) / 1000000));
     }
     static char error[320];
+#ifdef D3_PLAY
+    if (!files_there(error, sizeof(error))) {
+        fatal(error);
+    }
+#endif
     if (!d3_plugin_load(D3_PLUGIN, error, sizeof(error))) {
         fatal(error);
     }

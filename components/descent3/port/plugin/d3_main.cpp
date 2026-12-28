@@ -471,9 +471,17 @@ static void read_settings() {
   for (const char *a : {"-additionaldir", dir.c_str(), "-tempdir", tmp.c_str(), "-nointro", "-nonetwork",
                         "-nomousegrab", "-windowed", "-Width", "400", "-Height", "240"})
     args.push_back(a);
+  // The engine's own library: beside the game's files, or where the app repository puts it
+  for (const char *a : {"/sd/apps/com.annejan.descent3", "/int/apps/com.annejan.descent3"})
+    if (access((std::string(a) + "/" PRIMARY_HOG).c_str(), R_OK) == 0)
+      args.push_back("-additionaldir"), args.push_back(a);
   for (const auto &[name, value] : {std::pair{"D3_STEP_MS", "0"}, {"D3_DRAW", "5"}, {"D3_SHOW", "1"}, {"D3_MIX", "1"}})
     setenv(name, value, 1);
+#ifdef D3_RELEASE
+  FILE *f = nullptr;
+#else
   FILE *f = fopen((dir + "/d3play.txt").c_str(), "r");
+#endif
   if (!f)
     return;
 #else

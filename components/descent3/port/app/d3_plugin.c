@@ -142,7 +142,19 @@ static bool load(load_job_t* job) {
 
 static void load_task(void* arg) {
     load_job_t* job = arg;
-    job->ok         = load(job);
+#ifdef D3_RELEASE
+    // The app's own folder first. What is there and belongs to another build must not hide the right one.
+    static const char* const dirs[] = {D3_APP_DIRS};
+    const char* const        given  = job->path;
+    char                     path[128];
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]) && !job->ok; i++) {
+        snprintf(path, sizeof(path), "%s%s", dirs[i], strrchr(given, '/'));
+        job->path = path;
+        job->ok   = access(path, R_OK) == 0 && load(job);
+    }
+    job->path = given;
+#endif
+    job->ok = job->ok || load(job);
     xTaskNotifyGive(job->waiter);
     vTaskDelete(NULL);
 }

@@ -38,7 +38,7 @@ foreach(d cfile ddebug fix lib linux Descent3 ddio misc sndlib AudioEncode strea
 endforeach()
 list(APPEND D3_INCLUDES ${D3_DEPS}/glm ${D3_DEPS}/inc)
 
-set(D3_DEFINES D3_BADGE=1 RELEASE=1 NDEBUG CHECKSUM=2273873070UL LOGGER MOCK_CLOCK POSIX PRIMARY_HOG="d3-linux.hog"
+set(D3_DEFINES D3_BADGE=1 RELEASE=1 NDEBUG CHECKSUM=2273873070UL LOGGER MOCK_CLOCK POSIX PRIMARY_HOG="d3-tanmatsu.hog"
     _USE_OGL_ACTIVE_TEXTURES __LINUX__)
 set(D3_OPTIONS $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -ftrivial-auto-var-init=zero -Wno-multichar)
 
@@ -63,8 +63,12 @@ endif()
 # D3_PLAY=ON: the game for a person, with keys, mouse, pad and speaker (port/play). Without it the engine flies by script
 # and measures (d3run.txt).
 option(D3_PLAY "Keys and sound" OFF)
+option(D3_RELEASE "The play build without the settings for tests" OFF)
 if(D3_PLAY)
     list(APPEND D3_DEFINES D3_PLAY=1)
+    if(D3_RELEASE)
+        list(APPEND D3_DEFINES D3_RELEASE=1)
+    endif()
     # The scripts of every level that the two missions and the training name (the measuring build has levels 1 and 8, with
     # AIGame, generic and clutter). A small file for each, made here; d3_modules.cpp has the same list.
     set(levels TrainingMission level2 level3 level4 level5 Level6 level7 Level9 level10 level11 Level12 level13 level14

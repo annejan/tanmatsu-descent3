@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: CC0-1.0
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reuse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx install reuse==6.3.0
+      - run: tools/reuse-check.sh
+
+  build:
+    runs-on: ubuntu-latest
+    # Google's mirror of Docker Hub, the same image.
+    container: mirror.gcr.io/espressif/idf:v6.0.2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      # The engine with this repository's patches, and headers, each at one commit
+      - run: tools/getengine.sh
+      - name: Build the app and its engine
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          make release DEVICE=tanmatsu IDF_PATH="$IDF_PATH" IDF_SOURCE="$IDF_PATH/export.sh"
+          # The tests' settings must not be in the release.
+          ! grep -a -q "d3play.txt" dist/descent3.bin dist/d3.plg
+      # The three files belong together: the engine is linked against this one build of the app.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: descent3-tanmatsu
+          path: dist/
+          if-no-files-found: error

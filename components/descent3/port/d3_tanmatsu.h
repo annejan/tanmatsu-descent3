@@ -9,10 +9,16 @@
 #define D3_SD_MOUNT "/sd"
 #define D3_FOLDER   "/descent3"
 #define D3_GAME_DIR D3_SD_MOUNT D3_FOLDER
-#ifdef D3_PLAY  // both builds can be on one card
+// The engine's own library (tools/mkhog.py): PRIMARY_HOG of engine.cmake
+#define D3_LIBRARY "d3-tanmatsu.hog"
+// Where the app repository puts the app's files
+#define D3_APP_DIRS "/sd/apps/com.annejan.descent3", "/int/apps/com.annejan.descent3"
+#if defined(D3_RELEASE)
+#define D3_PLUGIN D3_GAME_DIR "/d3.plg"
+#elif defined(D3_PLAY)  // both builds can be on one card
 #define D3_PLUGIN D3_GAME_DIR "/d3play.plg"
 #else
-#define D3_PLUGIN   D3_GAME_DIR "/d3.plg"
+#define D3_PLUGIN D3_GAME_DIR "/d3.plg"
 #endif
 
 #ifdef D3_PLAY

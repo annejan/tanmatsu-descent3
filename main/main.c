@@ -96,7 +96,7 @@ void app_main(void) {
     const esp_app_desc_t* app = esp_app_get_description();
     char                  elf[17];
     esp_app_get_elf_sha256(elf, sizeof(elf));
-    ESP_LOGI(TAG, "Descent 3 engine test %s, ELF %s", app->version, elf);
+    ESP_LOGI(TAG, "Descent 3 %s, ELF %s", app->version, elf);
 
     // A crash early in start-up must not take its own report with it.
     tpk_crashlog_report();

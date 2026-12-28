@@ -412,6 +412,41 @@ The pilot menu comes at about 79 s after the start, before at 134 s (from the lo
 - **To a later level by the game's own means**: the code word `moreclang`, typed in flight, opens the list of all levels. `host/keys/morning.txt`
   does it by keys on the PC, then saves and loads through the menus.
 
+### Second slot, 02:23 to 02:34: the save repaired (revision 3, `work/play3`)
+
+One script of six minutes at volume 0, no crash: level 8 save, load, flight, save; level 10 save, load, flight; level 7 flight, save, load.
+
+| Measured on the badge | Level 8 | Level 10 | Level 7 |
+| --- | --- | --- | --- |
+| ms a picture, median (pictures) | 51.3, 46.6 (101) | 70.6, 58.3 (51) | 41.7, 39.1 (201) |
+| free PSRAM at the end of the flight, MB | 5.8 | 7.9 | 8.4 |
+| saves | 2 of 2 | 1 of 1 | 1 of 1 |
+| from the save to play again by a load | 37 s | 42 s | 28 s |
+
+- Lowest free PSRAM of the whole run: 5.2 MB, at the second save in level 8.
+- Below the bar of 20 pictures a second in these short flights: level 8 with 19.5 (20.4 over 501 pictures in the slot before) and level 10
+  with 14.2 (18.3 over 201 pictures before). A short flight right after a load has more reads from the card in it.
+- A start without a script: the main menu is there at 87 s. With one pilot on the card the game takes it by itself and shows no pilot menu.
+- The log of the run (`d3-log.txt`) has the phases; `D3SCOUT_LOG` has only the states and frames.
+- Not tested on the badge: saving through the menus by hand, the sound of this build, a power loss in a save.
+
+## Release, begun on 2026-12-28
+
+`tools/getengine.sh` and `make release` make the three files of a release from a fresh clone; `.github/workflows/build.yml` does the same.
+No release goes out before a person has saved, loaded and played a later level on the badge.
+
+- **The engine's library is `d3-tanmatsu.hog`, 1.3 MB** (`tools/mkhog.py`), in place of upstream's `d3-linux.hog` of 20.7 MB: the same
+  texts and pictures, and the script modules as names without content, because their code is in the plugin. The name differs from the
+  one in the Steam folder, so a player cannot copy the wrong one. Builds made before this (`work/play3`, on the badge now) still
+  need `d3-linux.hog`; a newer play build needs `d3-tanmatsu.hog` on the card before it starts.
+- **`RELEASE=1`** is the play build with its own name (`com.annejan.descent3`), `d3.plg`, and without the tests' settings (`d3play.txt`). It
+  looks for its files in the app's folder on the card or in the internal memory first, then in `/sd/descent3`.
+- The app says which file of the game is missing (`files_there()`).
+- Three headers that upstream's CMake writes are kept in `components/descent3/port/generated/`; SDL's headers come at a fixed commit, no
+  longer from the PC's `/usr/include`.
+- To do before a release: the release build on the badge (its search in the app's folder and the message for a missing file have not run
+  there), the GOG edition, the owner's play test, the repository on GitHub with one run of the workflow, a picture or two for the app's page.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a

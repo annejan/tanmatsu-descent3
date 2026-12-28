@@ -38,7 +38,7 @@ idf_component_register(
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE D3_PLUGIN_AREA_KB=${D3_PLUGIN_AREA_KB})
 if(D3_PLAY)
-    target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_PLAY=1)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_PLAY=1 $<$<BOOL:${D3_RELEASE}>:D3_RELEASE=1>)
 endif()
 # exit() goes back to the launcher, malloc() gives zeroes (port/app/d3_app.c).
 # Only the plugin calls exit(): without --undefined the app would lose __wrap_exit, and the plugin would get the C library's.

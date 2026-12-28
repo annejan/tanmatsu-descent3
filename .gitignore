@@ -12,4 +12,5 @@ managed_components/
 sdkconfig_*
 badgelink/
 .IDF_PATH
+dist/
 rvsim.hist

@@ -119,6 +119,7 @@ void d3_sound_start(void) {
         return;
     }
     const esp_err_t e = tpk_audio_start(fill);
+#ifndef D3_RELEASE
     // D3_VOLUME=<percent> in d3play.txt: a test at night. It lasts for this run only.
     FILE* f = fopen(D3_GAME_DIR "/d3play.txt", "r");
     char  line[256];
@@ -131,6 +132,7 @@ void d3_sound_start(void) {
     if (f != NULL) {
         fclose(f);
     }
+#endif
     ESP_LOGI(TAG, "Speaker: %s, volume %d", esp_err_to_name(e), tpk_audio_get_volume());
     if (e != ESP_OK) {
         heap_caps_free(ring);

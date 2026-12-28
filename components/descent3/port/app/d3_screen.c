@@ -119,7 +119,11 @@ static bool begin(void) {
         }
     }
     memset(buffer, 0, panel_w * panel_h * sizeof(uint16_t));
+#ifdef D3_PLAY
+    paragraph(32, "Descent 3", GOLD);
+#else
     paragraph(32, "Descent 3: engine test, no picture", GOLD);
+#endif
     return true;
 }
 

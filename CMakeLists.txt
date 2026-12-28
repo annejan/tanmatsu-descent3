@@ -28,3 +28,11 @@ add_custom_command(OUTPUT ${out}
     COMMENT "Linking the engine plugin"
     VERBATIM)
 add_custom_target(d3_plugin ALL DEPENDS ${out})
+
+# The engine's own library: its texts and the names of its scripts. No file of the game is in it.
+set(hog ${CMAKE_BINARY_DIR}/d3-tanmatsu.hog)
+add_custom_command(OUTPUT ${hog}
+    COMMAND ${python} ${CMAKE_CURRENT_LIST_DIR}/tools/mkhog.py ${hog}
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/tools/mkhog.py ${CMAKE_CURRENT_LIST_DIR}/upstream/scripts/data/fullhog/d3-linux-fullhog.txt
+    VERBATIM)
+add_custom_target(d3_hog ALL DEPENDS ${hog})
