@@ -546,7 +546,7 @@ more difference now: at `level end` its engine sets the game state that a level'
 
 ### Why the objects take 26 to 38 ms in level 8, and 195 ms in one go in level 9, 2026-12-28, on the PC
 
-Patches 0055 to 0057. No badge run yet; the release candidate `work/play9` does not have them.
+Patches 0055 to 0057. No badge run yet; `work/play9` does not have them, `work/play13` does.
 
 **Level 9, the 195 ms.** The kind: 24 pieces of scenery with a lamp that turns ("Rotatinglight1" and "2"). The code: `DoObjectLight()`,
 `ApplyLightingToRooms()`. A face keeps the number of the picture that drew it in 8 bits, and faces that were never drawn have 0. In one
@@ -590,6 +590,51 @@ The other peaks of 7 million instructions are the model of the player's ship as 
 30 pictures in one run; a second run with the profiler did not show it, so its cause is not known.
 
 The larger code needed a larger area: 7680 kB in place of 7616, so 64 kB less memory is free.
+
+### Light-blue flashes in play9: the largest free block, 2026-12-28
+
+The owner played `work/play9` by hand on 2026-12-28: "yes . . plays, saves, loads . . all good, did see some bright blue flashes (video RAM underruns?)".
+
+**Cause, by reading; the badge has not confirmed it yet.** `d3_host_memory()` asked for the largest free block of PSRAM and of internal RAM.
+`heap_caps_get_largest_free_block()` walks every block of the heap with interrupts off; tanmatsu-fallout measured 15 to 27 ms for that. The panel's
+DMA starts again from an interrupt for every refresh, 60 times a second, with 0.9 ms to spare. When that interrupt is late, the panel shows light blue.
+
+Who called it in the release: the heartbeat every 10 s, the engine's report "10 s: PSRAM free" every 10 s of play, once at a level's first picture, and once
+before the engine starts. So 12 walks of the PSRAM heap a minute in play. The report of a failed allocation did it too, but no allocation failed in the
+logs of the slots. **The test with keys was far worse:** `pause_ms()` in `d3_keys.c` asked for the memory every 20 ms, so each slot with keys had up to 50 walks a second
+beside the game. Its pictures a second are too low by an amount that is not known; play9 itself had 0.2 PSRAM walks a second.
+
+**What else can hold interrupts for long, looked for in the linked app and in the code:**
+
+- `heap_caps_get_minimum_free_size()` and `heap_caps_get_free_size()` read a number for each heap and walk nothing.
+- `heap_caps_get_info()`, `heap_caps_walk()` and the heap checks have no other caller in play. ESP-IDF's flash driver asks for the largest *internal* block when it
+  reads flash into PSRAM; the game reads and writes no flash after its start.
+- `calloc()` clears outside the lock. `realloc()` copies inside it: the engine's four users do that at the start or make a block smaller, which copies nothing.
+- The critical sections of the port kit are a few assignments each.
+- `esp_cache_msync()` writes back the picture of 188 kB in one critical section for each picture. It cannot be avoided and its time is not measured. If refreshes stay
+  late without heap walks, this is the first suspect (`CONFIG_ESP_MM_CACHE_MSYNC_C2M_CHUNKED_OPS`, which did not help Fallout).
+
+**Repair:** `d3_host_memory()` and the report of a failed allocation give free sizes only, in every build.
+
+**Proof in the test with keys:** `port/play/d3_refresh.c`, after tanmatsu-unreal's `refresh_watch.c`, times every refresh. A late one (over 17.6 ms) goes into the log with
+its time, what both cores were doing, and which picture was shown when. Every `note` in `result.txt` has the count. `walk on` in `keys.txt` brings play9's
+walks back, at the same places as in play9 and with their times in the log.
+
+### Plan of the next slot: no late refresh, and patches 0055 to 0057, at most 16 minutes
+
+Written before the run. `work/play13` is the release, `work/play14` its variant with `KEYS_TEST=1` and the keys of `tools/mkkeys.py 30 60 8 --walk`. Both go to
+`com.annejan.descent3.play`, one after the other; play13 stays there when the bars are met, else play9 goes back.
+
+1. **Flashes.** With play9's walks (main menu to the end of level 1, about 2.5 minutes with 34 s of flight): late refreshes are expected, about one for each PSRAM walk. If there are
+   none, the cause is another one and the repair proves nothing. After `walk off`: **0 late refreshes in play**, that is from "before level 8" to "level 8 at 33 s",
+   to "before the save", and in level 9's flight. Late ones while a level loads or a game is saved are counted apart and named.
+2. Level 8, the same keys as in the last slot: 12.5 and 16.1 pictures a second there. The bar is 18 or more in both stretches. The last slot had the test's own heap walks,
+   so a gain is that of the walks and of patches 0055 to 0057 together; this slot cannot separate them.
+3. Level 9: 33 s of flight, so more than 256 pictures, and no picture whose objects part takes 100 ms or more.
+4. Sound: at most 5 gaps in the flights of levels 1 and 8 together, as before; in level 9 fewer than the last slot's 2. Gaps at the test's own pictures are counted apart.
+5. Lowest free PSRAM above 2 MB; about 3.8 MB is expected (64 kB less than the last slot, for the engine's larger area).
+6. One run with no crash and no "NEVER CAME", "LOST" or "TOO LONG"; the save has the end mark and the load gives its energy back.
+7. play13, untouched, comes to the main menu in at most 95 s. The owner's `lol.plt`, `.Descent3Registry` and saved games are as before, byte for byte.
 
 ## Release, begun on 2026-12-28
 
@@ -716,3 +761,5 @@ No release goes out before a person has saved, loaded and played a later level o
 - An engine's log may drop a line that repeats. A script that waits for a line must wait for one that is never dropped, or it waits for ever. Source: the badge test's keys, work/slot6. Badge: yes. Belongs: diagnostics.md.
 - Claim the badge for the run and for the clean-up: the claim ran out while the release stood in its menu, and the files of the test were still to be removed. Source: the slot of 14:55. Badge: yes. Belongs: diagnostics.md.
 - Before you compare pictures of two programs, compare one program with itself. With two cores drawing, seven of 87 pictures differed without any change. Source: D3_DRAW=6 against 5. Badge: no. Belongs: diagnostics.md.
+- A helper that fills a struct with "all memory numbers" hides a heap walk from every caller: here the heartbeat, a report every 10 s, and a test that asked 50 times a second for the free size alone. Keep the largest free block out of it, and grep the linked app for callers of `heap_caps_get_info`, not only the source. Source: port/app/d3_app.c, `d3_host_memory()`, 2026-12-28. Badge: the owner saw the flashes; the repair is not proven yet. Belongs: symptoms/5-picture.md.
+- A test build can be slower than the release for a reason of its own. The key test polled the free memory with interrupts off, so its pictures a second cannot be given as the release's. Source: port/play/d3_keys.c, `pause_ms()`. Badge: not measured. Belongs: diagnostics.md.

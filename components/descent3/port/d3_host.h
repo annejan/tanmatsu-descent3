@@ -12,8 +12,8 @@ extern "C" {
 #endif
 
 typedef struct {
-    uint32_t psram_free, psram_lowest, psram_block;
-    uint32_t internal_free, internal_lowest, internal_block;
+    uint32_t psram_free, psram_lowest;
+    uint32_t internal_free, internal_lowest;
     uint32_t stack_left;  // of the game's task, lowest so far
 } d3_host_memory_t;
 

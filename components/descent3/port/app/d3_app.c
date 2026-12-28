@@ -87,13 +87,17 @@ void d3_host_log_sync(void) {
 void d3_host_progress(void) {
     tpk_crashlog_progress();
 }
+// Free sizes only, never the largest free block: heap_caps_get_largest_free_block() and heap_caps_get_info() walk the
+// whole heap with interrupts off, the panel's next refresh starts late, and the screen blinks light blue. play9 asked
+// for it four times in 10 s.
 void d3_host_memory(d3_host_memory_t* m) {
+#ifdef D3_KEYS_TEST
+    d3_keys_walk_heap();  // `walk on` in keys.txt: as play9 did
+#endif
     m->psram_free      = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     m->psram_lowest    = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
-    m->psram_block     = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
     m->internal_free   = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     m->internal_lowest = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
-    m->internal_block  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     m->stack_left      = game_task != NULL ? uxTaskGetStackHighWaterMark(game_task) : 0;
 }
 void d3_host_profile(bool on) {
@@ -172,6 +176,9 @@ void d3_host_show(const uint16_t* rgb565) {
 #ifdef D3_KEYS_TEST
     shown = rgb565, shown_w = 400, shown_h = 240;
 #endif
+#ifdef D3_KEYS_TEST
+    d3_refresh_picture();
+#endif
     if (panel_on) {
         tpk_display_present_async(rgb565);
     }
@@ -191,6 +198,9 @@ bool d3_host_panel_sizes(uint16_t** buffers, int n, int w, int h, int big_w, int
 void d3_host_show_sized(const uint16_t* rgb565, int w, int h) {
 #ifdef D3_KEYS_TEST
     shown = rgb565, shown_w = w, shown_h = h;
+#endif
+#ifdef D3_KEYS_TEST
+    d3_refresh_picture();
 #endif
     if (panel_on) {
         tpk_display_present_async_sized(rgb565, w, h, 0);
@@ -234,9 +244,8 @@ void* __wrap_malloc(size_t size) {
 }
 
 static void alloc_failed(size_t size, uint32_t caps, const char* function) {
-    ESP_LOGE(TAG, "No memory for %u bytes (caps 0x%x, %s): PSRAM %u free (block %u), internal %u", (unsigned)size,
+    ESP_LOGE(TAG, "No memory for %u bytes (caps 0x%x, %s): PSRAM %u free, internal %u", (unsigned)size,
              (unsigned)caps, function, (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
@@ -265,13 +274,16 @@ static void heartbeat_task(void* arg) {
         vTaskDelay(pdMS_TO_TICKS(10000));
         d3_host_memory_t m;
         d3_host_memory(&m);
-        ESP_LOGI(TAG, "alive: PSRAM %u free (lowest %u, block %u), internal %u free (lowest %u, block %u), stack left %u (%s)",
-                 (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.psram_block, (unsigned)m.internal_free,
-                 (unsigned)m.internal_lowest, (unsigned)m.internal_block, (unsigned)m.stack_left,
+        ESP_LOGI(TAG, "alive: PSRAM %u free (lowest %u), internal %u free (lowest %u), stack left %u (%s)",
+                 (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.internal_free,
+                 (unsigned)m.internal_lowest, (unsigned)m.stack_left,
                  stack_internal ? "internal RAM" : "PSRAM");
 #ifdef D3_PLAY
         d3_input_log();
         d3_sound_log();
+#ifdef D3_KEYS_TEST
+        d3_refresh_log();
+#endif
 #else
         // This build has no controls: the events are only counted, to see that they come in while both cores work
         QueueHandle_t     events = NULL;
@@ -355,8 +367,8 @@ static void game_main(void* arg) {
     d3_screen_end();
     d3_host_memory_t m;
     d3_host_memory(&m);
-    ESP_LOGI(TAG, "Starting the engine: PSRAM %u free (block %u), internal %u free (block %u)", (unsigned)m.psram_free,
-             (unsigned)m.psram_block, (unsigned)m.internal_free, (unsigned)m.internal_block);
+    ESP_LOGI(TAG, "Starting the engine: PSRAM %u free, internal %u free", (unsigned)m.psram_free,
+             (unsigned)m.internal_free);
     tpk_sdlog_flush();
     d3_host_exit(d3_plugin_run());
 }

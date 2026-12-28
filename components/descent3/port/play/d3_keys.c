@@ -11,6 +11,7 @@
 //   key <hex> down|up     tap <hex> [<ms>]        PC set 1
 //   bar L|M|R [<ms>]      type <text>             power          the power button
 //   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
+//   walk on|off           asks for the largest free block at every heartbeat and report, as play9 did
 //   level end             the level is won, as its script says it after the last goal
 //   file <path>           a line in result.txt: a file's size and whether a save's end mark is there
 //   pic <name>            the picture on the panel, to keytest/<name>.565
@@ -88,7 +89,7 @@ static bool until(const char* text, int seconds) {
 
 // ---- The outcome ----
 static void say(const char* format, ...) {
-    char    line[400];
+    char    line[520];
     va_list a;
     va_start(a, format);
     vsnprintf(line, sizeof(line), format, a);
@@ -108,9 +109,11 @@ static void note(const char* text) {
     const int64_t   now          = d3_host_us();
     d3_host_memory_t m;
     d3_host_memory(&m);
-    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %d kB, lowest here %d, of all %d; %s", text, now_pictures - pictures,
+    char refresh[120];
+    d3_refresh_note(refresh, sizeof(refresh));
+    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %d kB, lowest here %d, of all %d; %s; %s", text, now_pictures - pictures,
         (double)(now - at) / 1e6, (now_pictures - pictures) * 1e6 / (double)(now - at + 1), (int)m.psram_free / 1024, (int)low / 1024,
-        (int)m.psram_lowest / 1024, ship);
+        (int)m.psram_lowest / 1024, refresh, ship);
     low      = SIZE_MAX;
     pictures = now_pictures;
     at       = now;
@@ -223,6 +226,8 @@ static bool step(char* line) {
         d3_keys_picture(path);
     } else if (strcmp(line, "mark") == 0) {
         lines_seen = atomic_load(&lines_in);
+    } else if (strcmp(line, "walk on") == 0 || strcmp(line, "walk off") == 0) {
+        d3_refresh_walk(line[6] == 'n');
     } else if (strcmp(line, "level end") == 0) {
         atomic_store(&level_end, true);
     } else if (strcmp(line, "power") == 0) {

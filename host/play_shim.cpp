@@ -55,6 +55,9 @@ extern "C" void shim_log(char level, const char *tag, const char *format, ...) {
   va_end(a);
   shim_log_line(line);
 }
+// The badge's panel and heap (play/d3_refresh.c) are not here
+extern "C" void d3_refresh_note(char *text, size_t size) { snprintf(text, size, "no panel"); }
+extern "C" void d3_refresh_walk(bool) {}
 extern "C" const char *esp_err_to_name(esp_err_t e) { return e ? "error" : "ESP_OK"; }
 
 // ---- FreeRTOS ----

@@ -231,10 +231,10 @@ static void report(const char *what, const Sums &a, const Sums &b) {
       (unsigned)(b.io.reads - a.io.reads), (unsigned)((b.io.bytes - a.io.bytes) / 1024));
   d3_host_memory_t m;
   d3_host_memory(&m);
-  say("%s: PSRAM free %u (lowest %u, block %u), internal free %u (lowest %u, block %u), stack left %u; stores: textures "
+  say("%s: PSRAM free %u (lowest %u), internal free %u (lowest %u), stack left %u; stores: textures "
       "%d, lightmaps %d, models %d",
-      what, (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.psram_block, (unsigned)m.internal_free,
-      (unsigned)m.internal_lowest, (unsigned)m.internal_block, (unsigned)m.stack_left, Bitmap_store_bytes,
+      what, (unsigned)m.psram_free, (unsigned)m.psram_lowest, (unsigned)m.internal_free,
+      (unsigned)m.internal_lowest, (unsigned)m.stack_left, Bitmap_store_bytes,
       Lightmap_store_bytes, Model_store_bytes);
 }
 

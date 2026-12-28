@@ -12,7 +12,7 @@
 # app loads that file from the SD card into PSRAM and runs it there. The app
 # must keep every function that the engine calls: plugin_externs.rsp lists
 # them for the app's link.
-set(requires esp_timer esp_app_format esp_mm esp_psram esp_rom pthread fatfs badge-bsp
+set(requires esp_timer esp_app_format esp_mm esp_psram esp_rom esp_driver_dma pthread fatfs badge-bsp
     tpk_sdlog tpk_crashlog tpk_profiler tpk_display tpk_audio tpk_badge_hid)
 
 # ESP-IDF reads this file twice; the first pass must make nothing.
@@ -42,7 +42,7 @@ if(D3_PLAY)
         set_source_files_properties(port/play/d3_sound.c PROPERTIES COMPILE_DEFINITIONS D3_TEST_VOLUME=${D3_TEST_VOLUME})
     endif()
     if(D3_KEYS_TEST)
-        set_source_files_properties(port/play/d3_keys.c port/app/d3_app.c port/plugin/d3_main.cpp
+        set_source_files_properties(port/play/d3_keys.c port/play/d3_refresh.c port/app/d3_app.c port/plugin/d3_main.cpp
                                     PROPERTIES COMPILE_DEFINITIONS D3_KEYS_TEST=1)
         set_property(SOURCE port/play/d3_sound.c APPEND PROPERTY COMPILE_DEFINITIONS D3_KEYS_TEST=1)
     endif()
@@ -51,6 +51,9 @@ endif()
 # exit() goes back to the launcher, malloc() gives zeroes (port/app/d3_app.c).
 # Only the plugin calls exit(): without --undefined the app would lose __wrap_exit, and the plugin would get the C library's.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=exit" "-Wl,--undefined=__wrap_exit" "-Wl,--wrap=malloc")
+if(D3_PLAY AND D3_KEYS_TEST)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=dw_gdma_channel_enable_ctrl")  # port/play/d3_refresh.c
+endif()
 
 # ---- The engine ----
 set(HERE ${CMAKE_CURRENT_LIST_DIR})
