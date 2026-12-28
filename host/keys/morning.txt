@@ -1,0 +1,52 @@
+type moreclang
+wait 1500
+pic warp-list
+tap e050
+wait 100
+tap e050
+wait 100
+tap e050
+wait 100
+tap e050
+wait 100
+tap e050
+wait 100
+tap e050
+wait 100
+tap e050
+wait 500
+pic warp-8
+tap 1c
+wait 4000
+pic debriefing1
+tap 1
+until Level Module (level8) @60
+wait 13000
+pic level8
+key 38 down
+tap 3c
+key 38 up
+wait 2000
+pic save-list
+tap 1c
+wait 1200
+type acht
+wait 300
+pic save-name
+tap 1c
+wait 4000
+pic saved
+wait 2000
+key 38 down
+tap 3d
+key 38 up
+wait 2000
+pic load-list
+tap 1c
+wait 1500
+pic load-ask
+tap 1c
+until Level Module (level8) @60
+wait 9000
+pic loaded
+power

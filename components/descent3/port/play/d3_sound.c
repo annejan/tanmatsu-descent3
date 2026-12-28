@@ -6,9 +6,11 @@
 // codec does not run at the rate that it was asked for and differs from start to start (tpk_audio_ring.h), so the rate
 // is counted while the engine loads.
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "d3_play.h"
+#include "d3_tanmatsu.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -117,6 +119,18 @@ void d3_sound_start(void) {
         return;
     }
     const esp_err_t e = tpk_audio_start(fill);
+    // D3_VOLUME=<percent> in d3play.txt: a test at night. It lasts for this run only.
+    FILE* f = fopen(D3_GAME_DIR "/d3play.txt", "r");
+    char  line[256];
+    int   percent;
+    while (f != NULL && fgets(line, sizeof(line), f) != NULL) {
+        if (sscanf(line, "D3_VOLUME=%d", &percent) == 1) {
+            tpk_audio_set_volume(percent);
+        }
+    }
+    if (f != NULL) {
+        fclose(f);
+    }
     ESP_LOGI(TAG, "Speaker: %s, volume %d", esp_err_to_name(e), tpk_audio_get_volume());
     if (e != ESP_OK) {
         heap_caps_free(ring);

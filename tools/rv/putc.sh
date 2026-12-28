@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Does this ESP-IDF's C library still write behind a file's buffer (fwrite() that fills it, then fputc())? On the simulator
 # with the checked heap: a line "HEAP WRITE" is the error. tools/rv/putc.sh
+# picolibc's releases up to 1.8.11 have it, and with them the toolchain of ESP-IDF 6.0.2. Its main branch has the repair,
+# in fwrite() (issue 1374, pull request 1375, merged 2026-08-22).
 cd "$(dirname "$0")/../.." || exit 1
 o=run/put; mkdir -p $o
 bin=$(ls -d ~/.espressif/tools/riscv32-esp-elf/esp-15*/riscv32-esp-elf/bin | tail -1)/riscv32-esp-elf-

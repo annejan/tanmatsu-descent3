@@ -1,4 +1,4 @@
-From dc5853f1f957ee65a4a894d5e236b6454fd7eda6 Mon Sep 17 00:00:00 2001
+From f64efb87f823cd8107dfe5ddf0e3e13fa6646ca7 Mon Sep 17 00:00:00 2001
 From: Anne Jan Brouwer <brouwer@annejan.com>
 Date: Mon, 28 Dec 2026 02:10:21 +0100
 Subject: [PATCH] Saves: no fputc() after fwrite() (picolibc writes behind the
@@ -143,7 +143,7 @@ index 53f715b..4ed9aa4 100644
      if (!pilotarg) {
        pilotarg = FindArg("-pilot");
 diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
-index 9218a45..ec4c67c 100644
+index 9218a45..7ba4b10 100644
 --- a/cfile/cfile.cpp
 +++ b/cfile/cfile.cpp
 @@ -1000,10 +1000,13 @@ int cf_WriteString(CFILE *cfp, const char *buf) {
@@ -167,7 +167,7 @@ index 9218a45..ec4c67c 100644
  // Throws an exception of type (cfile_error *) if the OS returns an error on write
  void cf_WriteByte(CFILE *cfp, int8_t b) {
 -  if (fputc(b, cfp->file) == EOF)
-+  // Not fputc(). In picolibc (ESP-IDF 6) fwrite() can leave a full buffer, and fputc() then writes one byte behind it: into
++  // Not fputc(). In picolibc up to 1.8.11 (ESP-IDF 6.0.2) fwrite() can leave a full buffer, and fputc() then writes one byte behind it: into
 +  // the head of the next block of the heap. Saves crashed the badge in the levels where the lengths came out so.
 +  if (fwrite(&b, 1, 1, cfp->file) != 1)
      ThrowCFileError(CFE_WRITING, cfp, strerror(errno));

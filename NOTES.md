@@ -383,6 +383,35 @@ engine makes the names of all sight parts, and the game's data has no part 0 (it
 The gamepad went at 164 s, the mouse came at 171 s; the mouse went at 246 s, the gamepad came at 253 s and went at 322 s. The log has only the
 first arrival of a mouse, so what came after 322 s is not in it; but a device was plugged in at the end, and no key was used in level 1.
 
+## The night of 2026-12-28: shorter start, one script at a time, changes A and B, saving
+
+Slot of 01:27 to 01:57 (revision 2 of the play build, `work/play2`, test pilot in a folder of its own by `D3_USER`):
+
+| Measured on the badge | Level 1 | Level 6 | Level 8 | Level 10 |
+| --- | --- | --- | --- | --- |
+| ms a picture (pictures) | 41.6 (301) | 53.1 (201) | 48.9 (501) | 54.6 (201) |
+| lowest free PSRAM, MB | 8.8 | 7.8 | 5.0 | 5.9 |
+| save | ok, 1.8 s | ok | crash, 2 of 2 | crash, 1 of 1 |
+| load | after a restart, from level 2, 22 s | ok | - | - |
+
+The 45 game states of the level 1 run are the simulator's. Level 8 was 54.2 ms before: 20.4 pictures a second now, over the bar of 20.
+The pilot menu comes at about 79 s after the start, before at 134 s (from the log of a scripted start).
+
+- **One level's script in memory** (`plugin/link_plugin.py --overlay`): the 18 level scripts are overlays of the plugin, all linked to
+  one address in the last 96 kB of its area; `d3_host_overlay()` reads one from the plugin file (32 to 36 ms). A script is a namespace of
+  its own, so its sections are known by name; shared templates stay with the engine. `tools/overlayrefs.py` proves that nothing but the
+  script itself refers into the slot. The area went from 8704 to 7616 kB.
+- **A**: arrays that are written before they are read are not cleared: 2.5 ms a picture in level 8 by the simulator, states and 144 pictures
+  equal. **B**: a sound out of earshot is looked at every fourth frame: 0.9 ms, states equal; such a sound can start up to three pictures later.
+- **The crash** was a failed check in malloc(). picolibc's fwrite() (releases up to 1.8.11, so ESP-IDF 6.0.2; repaired in its main branch,
+  pull request 1375) leaves a buffer full that it fills exactly, and the next fputc() writes one byte behind it, into the head of the next
+  heap block. A save mixes both, and its lengths decide. `tools/rv/putc.sh` shows it without the game. The engine's file layer
+  (`cfile.cpp`) uses fwrite() only now. The build of the first flight has the same calls, so the same fault (from the code, not run).
+- **A save cannot cost the older one**: written as `NAME.new` with a mark at its end, then copied to `NAME`; `RecoverSaves()` ends or
+  removes a cut-off one at the next start. `host/savecut.sh` cuts it at four places (PC).
+- **To a later level by the game's own means**: the code word `moreclang`, typed in flight, opens the list of all levels. `host/keys/morning.txt`
+  does it by keys on the PC, then saves and loads through the menus.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
@@ -457,3 +486,9 @@ first arrival of a mouse, so what came after 322 s is not in it; but a device wa
 - `-ftrivial-auto-var-init=zero` clears every local array at each call. A 4,000-byte array in the function that hands over one polygon was 2.7 MB of clearing a picture, about 4 ms with the other arrays. An x86 profile hides it (memset is one fast instruction there). Mark such arrays as uninitialised, and count the bytes that memset() gets by caller. Source: d3_null_gl.cpp hand_over(), RVSIM_WATCH in tools/rv/rvsim.c. Badge: no, simulator. Belongs: symptoms/6-slow.md.
 - Look at what a start does with files that the port no longer needs: script modules were still copied out of the library to the card, 59 of 134 s, although they are linked in. Source: work/play1/d3-log.txt. Badge: yes. Belongs: symptoms (slow start).
 - Log each arrival of a USB device, not only the first: a later "who was plugged in" cannot be answered otherwise. Source: d3_input.c d3_host_mouse(). Badge: yes. Belongs: diagnostics.md.
+- picolibc up to 1.8.11 (ESP-IDF 6.0.2) writes one byte behind a file's buffer when fwrite() has filled it exactly and fputc(), fputs() or fprintf() follows. It breaks the heap's next block, and the crash comes at a later malloc(). Use fwrite() only on a file that is written with both. Source: tools/rv/putc.sh, upstream cfile/cfile.cpp cf_WriteByte(). Badge: yes (the crash). Belongs: storage-memory.md.
+- A heap that checks every access costs little in an instruction simulator: blocks are never given out twice, a byte of state for each byte, and each write outside a block is printed with its callers. It found in one run what the address sanitizer on the PC cannot see, because the fault was in the badge's C library. Source: tools/rv/rvsim.c heap_malloc(), CHECK=1 tools/rv/play.sh. Badge: no. Belongs: diagnostics.md.
+- Test saving on the badge in the largest levels and more than one, not only in level 1: two of four levels crashed, always the same two, because the lengths of the written pieces decided it. Source: NOTES.md, the night of 2026-12-28. Badge: yes. Belongs: SKILL.md, play test.
+- Code of which only one part is needed at a time (a level's script) can be an overlay of a plugin: same address for all, `--no-check-sections`, the sections chosen by the namespace in their names, constructors run at each load, and a check that no relocation from outside names it. 1.1 MB of PSRAM in every level. Source: plugin/link_plugin.py, tools/overlayrefs.py. Badge: yes. Belongs: storage-memory.md.
+- Give a test its own folder for pilots and saves by a setting (D3_USER), so a scripted run on the badge cannot touch the player's. Source: d3_stubs.cpp SDL_GetPrefPath(). Badge: yes. Belongs: diagnostics.md.
+- After a crash the app starts again and a scripted run opens its log file anew, so the frames of the crash are gone. Fetch the system log, which rotates, and give a run's log a name that the next start does not reuse. Source: work/play2. Badge: yes. Belongs: diagnostics.md.
