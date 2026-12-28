@@ -448,8 +448,13 @@ No release goes out before a person has saved, loaded and played a later level o
   longer from the PC's `/usr/include`.
 - Checked on the PC: the owner's steps by keys with the new library give the same warnings and pictures as with the old one; the release engine
   comes to its menu on the simulator; `tools/reuse-check.sh` passes.
-- To do before a release: the release build on the badge (its search in the app's folder and the message for a missing file have not run
-  there), the GOG edition, the owner's play test, the repository on GitHub with one run of the workflow, a picture or two for the app's page.
+- **On the badge, 03:29 to 03:36** (commit e4f21df with `TEST_VOLUME=0`, which adds one call for the volume): with its three files in
+  `/sd/apps/com.annejan.descent3` and nothing of the release in `/sd/descent3`, the app loads `d3.plg` from its own folder (346 ms) and comes
+  to the main menu at 86.6 s, with 16.2 MB of PSRAM free there and 14.6 MB at the lowest point of the start. Without `d3-tanmatsu.hog` it says "A file
+  of the app is missing: d3-tanmatsu.hog", and leaves for the launcher after 10 s (two of two). The text is from the log: the room was dark
+  and the camera saw nothing. No level was flown with this build.
+- To do before a release: the owner's play test (save, load, a later level), the message and the menu seen by eye, an install by the
+  launcher from the app repository, the GOG edition, the repository on GitHub with one run of the workflow, a picture or two for the app's page.
 
 ## Decisions for a port, if one starts
 
