@@ -34,7 +34,9 @@ ifeq ($(RELEASE), 1)
 VARIANT := -release
 VARIANT_SDKCONFIG := ;sdkconfigs/play
 APP_TITLE := Descent 3
-PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7616
+# TEST_VOLUME=0: the release for a test at night, with that volume in percent and nothing else changed
+TEST_VOLUME ?=
+PLAY_PARAMS := -DD3_PLAY=ON -DD3_RELEASE=ON -DD3_PLUGIN_AREA_KB=7616 -DD3_TEST_VOLUME=$(TEST_VOLUME)
 endif
 IDF_VERSION ?= v6.0.2
 BUILD ?= build/$(DEVICE)$(VARIANT)

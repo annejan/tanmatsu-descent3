@@ -38,6 +38,9 @@ idf_component_register(
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE D3_PLUGIN_AREA_KB=${D3_PLUGIN_AREA_KB})
 if(D3_PLAY)
+    if(NOT "${D3_TEST_VOLUME}" STREQUAL "")
+        set_source_files_properties(port/play/d3_sound.c PROPERTIES COMPILE_DEFINITIONS D3_TEST_VOLUME=${D3_TEST_VOLUME})
+    endif()
     target_compile_definitions(${COMPONENT_LIB} PUBLIC D3_PLAY=1 $<$<BOOL:${D3_RELEASE}>:D3_RELEASE=1>)
 endif()
 # exit() goes back to the launcher, malloc() gives zeroes (port/app/d3_app.c).

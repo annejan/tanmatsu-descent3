@@ -119,6 +119,9 @@ void d3_sound_start(void) {
         return;
     }
     const esp_err_t e = tpk_audio_start(fill);
+#ifdef D3_TEST_VOLUME
+    tpk_audio_set_volume(D3_TEST_VOLUME);  // make release TEST_VOLUME=<percent>: a test at night
+#endif
 #ifndef D3_RELEASE
     // D3_VOLUME=<percent> in d3play.txt: a test at night. It lasts for this run only.
     FILE* f = fopen(D3_GAME_DIR "/d3play.txt", "r");
