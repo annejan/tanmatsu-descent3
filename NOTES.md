@@ -716,7 +716,7 @@ No release goes out before a person has saved, loaded and played a later level o
 - The build of the first two slots (`work/play3`) has the same engine source but for a comment.
 - To do before a release: the owner's play test (save, load, a later level), the message and the menu seen by eye, an install by the
   launcher from the app repository, the GOG edition, the repository on GitHub with one run of the workflow. The texts for the store are in
-  `~/Projects/tanmatsu-descent3-store`.
+  `~/Projects/store-releases/descent3`.
 
 ### Menus without a mouse, 2026-12-28, for 0.1.1 (PC only)
 
