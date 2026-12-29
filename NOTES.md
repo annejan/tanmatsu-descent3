@@ -763,7 +763,7 @@ read in the code, not seen on the badge.
   and not on the PC; the cause is not looked for.
 - Not tested by this run: a press of the badge's own keys and a press on a real pad.
 
-### Repairs for 0.1.2, night of 2026-12-29 (PC only; the badge run is prepared, not done)
+### Repairs for 0.1.2, night of 2026-12-29
 
 1. **Settings were lost at each start.** Leaving the options wrote them into the engine's settings store in memory, and that store wrote its
    file only in its destructor, at a normal end of the program. The badge leaves by a restart. The file on the card held only the version and
@@ -793,6 +793,13 @@ read in the code, not seen on the badge.
 Older saves load on the PC with this code, and the flight goes on (`tools/oldsave.sh`). Made on the badge: level 1 from the run of the release
 files of 0.1.0, level 1 found on the card before the run of 0.1.1, level 8 from a test build before 0.1.0. Made on the PC with the code of
 0.1.1: level 1, with the same energy (98) after the load.
+
+**On the badge**, 2026-12-29, test build of c0c4354 (`host/keys/night`, two starts, 13 minutes, nobody at the keys, by the badge's keys through
+the BSP's queue): it came to its end, no step was missed, no crash. The settings after the new start were those before it (effects 0.70, music
+0.30, gamma 1.44, view 74, depth 84, detail level 4). Each mission was in the list once. The pictures show the mission log, automap, objectives,
+guide-bot, keys, save, load and abort. The save has its end mark, and the energy after the load was that before the save (97; 94 after more
+shots). Flights in level 1: 29.6 to 33.3 pictures a second. 0 late refreshes in every part. Lowest free PSRAM 9.9 MB. The main menu came after
+82 and 87 s, level 1 loaded in 48 s. Not on the badge: a real gamepad, a mouse, and a hand.
 
 The test build writes only to `/sd/descent3-test` now, and can start itself again (`again` in the key file). `host/keys/night` is the test for
 the badge, `tools/again.sh` plays it on the PC: the settings after the new start were those before it (effects 0.70, music 0.30, gamma 1.44,
