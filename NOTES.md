@@ -763,6 +763,44 @@ read in the code, not seen on the badge.
   and not on the PC; the cause is not looked for.
 - Not tested by this run: a press of the badge's own keys and a press on a real pad.
 
+### Repairs for 0.1.2, night of 2026-12-29 (PC only; the badge run is prepared, not done)
+
+1. **Settings were lost at each start.** Leaving the options wrote them into the engine's settings store in memory, and that store wrote its
+   file only in its destructor, at a normal end of the program. The badge leaves by a restart. The file on the card held only the version and
+   two empty folder records. Shown on the PC with the code of 0.1.1: after a change on each page and a new start, 3 of 5 pages differed. Now
+   leaving the options writes the whole file beside the old one, and the start takes the new one only when its last line is there.
+   `tools/settings.sh`: 0 of 5 pages differ, and the file is the same.
+2. **Each mission twice.** `/sd/descent3` was in the list of base folders as `-additionaldir` and as the program's own folder. A folder that
+   comes again now moves to the end of the list, and the list of missions leaves out a file name that it has.
+3. **Windows of the flight.** Esc, and a pad's Start, open a menu with resume, save, load, options, mission log, guide-bot, keys and abort. By
+   script on the PC each window was opened, used and left by the pad alone and by keys alone. Three faults came up on the way: B did not close
+   the automap (it reads the stick itself, so the pad gave no keys), Esc held in a screen of the mission log also left the log's menu, and the
+   window with the keys did not close by Esc.
+   Random walks (`tools/flightwalk.py`): see the table below.
+4. **Blinks.** `CONFIG_ESP_MM_CACHE_MSYNC_C2M_CHUNKED_OPS` with 16 kB, from tanmatsu-descent (25 of 4319 refreshes late before, 0 of 6146
+   after, in Descent 1). In Descent 3 not measured. The script run of 0.1.1 had no late refresh, so another one with none proves no repair.
+
+   | Walks of 160 steps | Seeds | Outcome |
+   |---|---|---|
+   | Pad alone, normal build | 1, 2, 3, 4 | four of four back by B alone, left by the power button |
+   | Keys alone, normal build | 1, 2, 3, 4 | four of four |
+   | Pad alone, address checks | 11, 12, 21, 22 | 11, 21 and 22 complete; 12 aborted the mission early and quit the game in the main menu |
+   | Keys alone, address checks | 11, 12, 21, 22 | 12, 21 and 22 complete; 11 quit the game after step 150 |
+
+   No walk had a crash, a report of the address checks or 25 steps without a picture. The normal walks 1 and 2 ran partly on code just before
+   the last changes (Esc in the log's menu and in the window with the keys).
+
+Older saves load on the PC with this code, and the flight goes on (`tools/oldsave.sh`). Made on the badge: level 1 from the run of the release
+files of 0.1.0, level 1 found on the card before the run of 0.1.1, level 8 from a test build before 0.1.0. Made on the PC with the code of
+0.1.1: level 1, with the same energy (98) after the load.
+
+The test build writes only to `/sd/descent3-test` now, and can start itself again (`again` in the key file). `host/keys/night` is the test for
+the badge, `tools/again.sh` plays it on the PC: the settings after the new start were those before it (effects 0.70, music 0.30, gamma 1.44,
+view 74, depth 84, own detail level; at the first start 1.00, 0.50, 1.50, 72, 90 and the medium one).
+
+Not done: the branch `save-blocks` (saves in blocks of 64 kB, with sound going on). Missing: the simulator over a save, the whole key script,
+the patch on top of this branch, a run on the badge.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
@@ -870,3 +908,8 @@ read in the code, not seen on the badge.
 - A pad has no letters: every name box needs a default when it is left empty. Source: patches/0059. Badge: no. Belongs: SKILL.md, play test.
 - Log the input driver's events by kind before any filter. A log that says "0 keys taken" cannot tell a key that was lost from one that was not pressed. Source: port/play/d3_input.c. Badge: no. Belongs: diagnostics.md.
 - Settings that an engine writes when it exits may never reach the card when the app leaves by another way. Check by a second start which choices it still knows. Source: Descent3/init.cpp SaveGameSettings(). Badge: no. Belongs: symptoms.
+- **A program that never ends normally never saves what it saves at its end.** A port leaves by a restart, so settings that the engine writes to its file only in an exit path are lost, and nobody sees it in a test of one start. Test: change a setting on each page, start again, compare the pages and the file. Source: tools/settings.sh, 2026-12-29. Badge: not yet. Belongs: conventions of releases, checklist.
+- **A window that reads the stick itself needs its own "back".** A pad that gives keys only while nobody reads the stick goes silent on such a screen (the automap): the way in works, the way out does not. Let the engine tell the port that the screen is open, and keep the button's key down until it is up, or one press leaves two windows. Source: port/plugin/d3_sdl_input.cpp `D3_map_open`, 2026-12-29. Badge: not yet. Belongs: input.
+- **"Is Esc down" in a parent window closes it with the press that closed the child.** At 100 ms a tap it depends on the frame. Wait until the key was up once. Source: Descent3/TelCom.cpp, 2026-12-29. Badge: not yet. Belongs: input.
+- **Windows with a key of their own have no pad button.** Give Esc and Start one small menu that leads to all of them, instead of more button combinations; the old keys stay. Source: `FlightMenu()` in Descent3/gamesequence.cpp. Badge: not yet. Belongs: input.
+- **`pgrep -f` in a wait loop finds the shell that runs the loop**, because the pattern is in its own command line: the loop never ends. Wait for a process number. Source: 2026-12-29. Badge: no. Belongs: working notes.
