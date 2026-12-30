@@ -174,6 +174,7 @@ void pump() {
   static long frame = -1;
   const bool flying = d3_game_frame() != frame; // a picture of the flight since the last time, or a menu
   frame = d3_game_frame();
+  d3_host_progress(); // menus, briefings, films and questions wait here for the player: no picture of the flight, no read
   if (d3_host_leaving()) {
     d3_host_log("the power button: the end");
     d3_host_exit(0);

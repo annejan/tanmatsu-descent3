@@ -13,7 +13,8 @@
 //   pad <hex> [<ms>]      taps these buttons of a pad (1 << D3_PAD_*); "pad off": the real one again
 //   again                 leaves the game; the app starts again and plays the next file: keys2.txt after keys.txt, ...
 //   settings              a line in result.txt: the last "settings:" line of the engine, which it writes in flight
-//   note <text>           a line in result.txt: pictures a second since the last note, free memory, the last "ship:" line
+//   note <text>           a line in result.txt: pictures a second since the last note, free memory, the longest
+//                         time without a sign of life to the stall detector, the last "ship:" line
 //   walk on|off           asks for the largest free block at every heartbeat and report, as play9 did
 //   level end             the level is won, as its script says it after the last goal
 //   file <path>           a line in result.txt: a file's size and whether a save's end mark is there
@@ -117,9 +118,9 @@ static void note(const char* text) {
     d3_host_memory(&m);
     char refresh[120];
     d3_refresh_note(refresh, sizeof(refresh));
-    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %d kB, lowest here %d, of all %d; %s; %s", text, now_pictures - pictures,
+    say("%s: %u pictures in %.1f s, %.1f a second; PSRAM free %d kB, lowest here %d, of all %d; quiet for %.1f s; %s; %s", text, now_pictures - pictures,
         (double)(now - at) / 1e6, (now_pictures - pictures) * 1e6 / (double)(now - at + 1), (int)m.psram_free / 1024, (int)low / 1024,
-        (int)m.psram_lowest / 1024, refresh, ship);
+        (int)m.psram_lowest / 1024, (double)d3_keys_quiet_us() / 1e6, refresh, ship);
     low      = SIZE_MAX;
     pictures = now_pictures;
     at       = now;

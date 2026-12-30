@@ -433,6 +433,7 @@ void fps() {
 void soft_show() {
 #ifdef D3_PLAY
   fps();
+  d3_host_progress(); // a loading screen shows pictures for seconds without a read or a look at the keys
   d3_host_show_sized(picture, soft_w, soft_h);
   if (soft_w == MENU_W) { // there is memory for one only
     while (d3_host_picture_busy(picture))

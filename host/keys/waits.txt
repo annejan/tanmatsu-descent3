@@ -1,0 +1,83 @@
+# The game waits for the player: how long is nothing heard of it? tools/watch.sh plays this and names each stretch.
+until the only one @150
+until Playing MenuMain @20
+note main menu
+wait 75000
+note options
+tap 18
+wait 15000
+tap 1c
+wait 15000
+pic wait-options
+tap 1
+wait 1500
+tap 1
+wait 1500
+note missions
+tap 31
+wait 15000
+pic wait-missions
+mark
+tap 1c
+note briefing
+wait 20000
+leave 1 stores: models @120
+until view 1 @60
+wait 3000
+note flight menu
+pad 200
+wait 20000
+pic wait-flight-menu
+# the mission log, its map
+pad 2000
+wait 500
+pad 2000
+wait 500
+pad 2000
+wait 500
+pad 2000
+wait 500
+pad 1
+wait 15000
+pic wait-log
+pad 2000
+wait 600
+pad 1
+wait 15000
+pic wait-map
+pad 2
+wait 2000
+pad 2
+wait 2500
+mark
+until view 1 @20
+note save
+pad 200
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 10000
+pic wait-save
+pad 1
+wait 1600
+pad 1
+wait 9600
+file user/savegame/saveg000
+note load
+mark
+pad 200
+wait 600
+pad 2000
+wait 600
+pad 2000
+wait 600
+pad 1
+wait 10000
+pic wait-load
+pad 1
+until stores: models @120
+until view 1 @60
+wait 2000
+note the end
+power

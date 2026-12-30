@@ -60,7 +60,24 @@ static unsigned heap_now() {
     heap_most = n;
   return n;
 }
-void d3_host_progress(void) { heap_now(); }
+// D3_WATCH=<ms>: each stretch longer than that without a sign of life, with the time of its end, and the longest one at the
+// end. On the badge the stall detector restarts the app after CONFIG_TPK_CRASHLOG_STALL_SECONDS of it.
+static int64_t alive_at, alive_longest, quiet_longest;
+static void alive(const char *what) {
+  static const int limit = getenv("D3_WATCH") ? atoi(getenv("D3_WATCH")) : 0;
+  const int64_t now = d3_host_us(), gap = now - alive_at;
+  alive_at = now;
+  if (gap > alive_longest)
+    alive_longest = gap;
+  if (gap > quiet_longest)
+    quiet_longest = gap;
+  if (limit && gap > limit * 1000ll)
+    printf("%9.3f watch: nothing for %.3f s%s\n", now / 1e6, gap / 1e6, what);
+}
+void d3_host_progress(void) {
+  heap_now();
+  alive("");
+}
 // D3_PROFILE in d3run.txt works here too: one sample every million instructions, <folder>/samples.txt has
 // the return addresses' chain by frame pointer. tools/hostprofile.py names them.
 static int prof_fd = -1;
@@ -149,6 +166,11 @@ bool d3_host_panel(uint16_t **buffers, int n, int w, int h, bool) {
 static unsigned pictures;
 void d3_host_show(const uint16_t *p) { shown = p, pictures++; }
 unsigned d3_keys_pictures(void) { return pictures; }
+int64_t d3_keys_quiet_us(void) { // the test's thread asks for it
+  const int64_t longest = std::max<int64_t>(quiet_longest, d3_host_us() - alive_at);
+  quiet_longest = 0;
+  return longest;
+}
 bool d3_host_picture_busy(const uint16_t *) {
   return false;
 }
@@ -172,6 +194,10 @@ bool d3_host_overlay(const char *name, void **at) { // the PC program has all sc
   return true;
 }
 void d3_host_exit(int code) {
+  if (getenv("D3_WATCH")) {
+    alive(", then the end");
+    printf("watch: the longest stretch was %.3f s\n", alive_longest / 1e6);
+  }
   fflush(nullptr);
   if (getenv("D3_ATEXIT")) // the engine's own exit handlers too, which the badge does not run
     exit(code);

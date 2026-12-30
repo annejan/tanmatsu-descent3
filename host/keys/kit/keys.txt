@@ -1,0 +1,54 @@
+# The test of port kit v0.3.0 on the badge: start, 75 s in the main menu, a briefing, level 1, save, load, leave.
+# "quiet for" in result.txt is the longest time without a sign of life to the stall detector since the note before.
+until the only one @150
+until Playing MenuMain @20
+note main menu
+wait 75000
+note after 75 s in the main menu
+tap 31
+wait 1500
+mark
+tap 1c
+wait 8000
+pic briefing
+note in the briefing
+leave 1 stores: models @120
+until view 1 @60
+note level 1 is there
+bar L 3000
+note after a flight
+# save in slot 1 with no name
+pad 200
+wait 500
+pad 2000
+wait 500
+pad 1
+wait 4000
+pic save
+pad 1
+wait 800
+mark
+pad 1
+until view 1 @30
+file user/savegame/saveg000
+note after the save
+bar L 2000
+wait 500
+mark
+pad 200
+wait 500
+pad 2000
+wait 500
+pad 2000
+wait 500
+pad 1
+wait 4000
+pic load
+pad 1
+until stores: models @120
+until view 1 @60
+wait 1000
+pic loaded
+file user/.Descent3Registry
+note after the load
+power
