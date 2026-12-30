@@ -7,11 +7,14 @@
 cd "$(dirname "$0")/../.." || exit 1
 build=${2:-build/tanmatsu}
 bin=$(ls -d ~/.espressif/tools/riscv32-esp-elf/esp-15*/riscv32-esp-elf/bin | tail -1)/riscv32-esp-elf-
+# The app's repair of picolibc's writer, which saves need
+fix=$(find $build -name 'tpk_picolibc_fix.c.obj' | head -1)
+[ -n "$fix" ] && fix="$fix -Wl,--wrap=__bufio_put -Wl,-u,__wrap___bufio_put"
 o=run/rve; mkdir -p $o "$1/tmp" "$1/user"
 gcc -w -O2 -march=native -fno-strict-aliasing -o $o/rvsim tools/rv/rvsim.c -lm || exit 1
 "${bin}g++" @$build/toolchain/cxxflags -O2 -w -std=gnu++20 -nostartfiles -T tools/rv/engine/bare.ld -Wl,--gc-sections \
     -Wl,--no-warnings -Wl,--wrap=malloc -I components/descent3/port tools/rv/engine/bare.cpp \
-    $(find $build/esp-idf/descent3/CMakeFiles/d3_engine.dir -name '*.obj') $(find $build -name '*zlib*.a' | head -1) \
+    $(find $build/esp-idf/descent3/CMakeFiles/d3_engine.dir -name '*.obj') $(find $build -name '*zlib*.a' | head -1) $fix \
     -o "$1/engine.elf" > $o/link.txt 2>&1 || { grep -m9 'error\|undefined\|multiple' $o/link.txt; exit 1; }
 "${bin}objdump" -d "$1/engine.elf" | grep "esp\." > "$1/pie.txt"
 export RVSIM_PART=$("${bin}nm" "$1/engine.elf" | awk '$3 == "_ZL8part_now" {print $1}')
