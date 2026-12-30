@@ -11,6 +11,7 @@ idf_component_register(
 		descent3
 		tpk_sdlog
 		tpk_crashlog
+		tpk_picolibc_fix
 	INCLUDE_DIRS
 		"."
 )

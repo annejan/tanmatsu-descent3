@@ -50,7 +50,15 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 # No serial console on the Tanmatsu: after a crash, start again (the next run
 # logs the reset reason to the SD card) instead of halting on a frozen screen.
 CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+# The stall detector does nothing without this.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+
+# The AppFS bootloader can leave flash cache lines with the wrong bytes: the kit's entry point drops them first.
+CONFIG_TPK_START_ENTRY=y
+
+# picolibc writes one byte behind a file's buffer when fwrite() has filled it and fputc() or fprintf() follows. The
+# engine's saves mix both, and some crashed the badge before 0.1.0.
+CONFIG_TPK_PICOLIBC_FIX=y
 
 # No power management: the game wants 360 MHz all the time, as the launcher
 # does. With it, homm2 once stopped at its start on an assert in the change
@@ -72,8 +80,9 @@ CONFIG_COMPILER_CXX_EXCEPTIONS=y
 # ticks of 10 ms would stretch each of them.
 CONFIG_FREERTOS_HZ=1000
 
-# A level's load is one step without a frame.
-CONFIG_TPK_CRASHLOG_STALL_SECONDS=240
+# The stall detector hears each card read, each picture and each look at the keys (d3_host_progress() in port/plugin). The
+# longest load that was measured on the badge takes 48 s in all, so its quiet stretches are shorter.
+CONFIG_TPK_CRASHLOG_STALL_SECONDS=120
 
 # Writing a picture back from the cache keeps interrupts off, about 1 ms for a whole one. The panel's next refresh starts
 # from an interrupt, and when that comes too late the screen blinks light blue. In pieces of 16 kB the interrupt gets its

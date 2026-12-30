@@ -1,0 +1,45 @@
+From fc46f5d7239af1bc6e1a8faf62cf84e721670546 Mon Sep 17 00:00:00 2001
+From: Anne Jan Brouwer <brouwer@annejan.com>
+Date: Wed, 30 Dec 2026 14:09:47 +0100
+Subject: [PATCH] Files: upstream's own fputc() and vfprintf() again, now that
+ the app repairs picolibc's writer
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ cfile/cfile.cpp | 11 +++--------
+ 1 file changed, 3 insertions(+), 8 deletions(-)
+
+diff --git a/cfile/cfile.cpp b/cfile/cfile.cpp
+index 815cd28..e60c990 100644
+--- a/cfile/cfile.cpp
++++ b/cfile/cfile.cpp
+@@ -1013,13 +1013,10 @@ int cf_WriteString(CFILE *cfp, const char *buf) {
+ // Just like stdio fprintf(), except works on a CFILE
+ int cfprintf(CFILE *cfp, const char *format, ...) {
+   va_list args;
+-  char text[1024];
++  int count;
+   va_start(args, format);
+-  int count = vsnprintf(text, sizeof(text), format, args);
++  count = vfprintf(cfp->file, format, args);
+   va_end(args);
+-  if (count >= (int)sizeof(text))
+-    count = sizeof(text) - 1;
+-  fwrite(text, 1, count, cfp->file); // not vfprintf(): see cf_WriteByte()
+   cfp->position += count + 1; // count doesn't include terminator
+   return count;
+ }
+@@ -1044,9 +1041,7 @@ void cf_WriteShort(CFILE *cfp, int16_t s) {
+ // Write a byte (8 bits).
+ // Throws an exception of type (cfile_error *) if the OS returns an error on write
+ void cf_WriteByte(CFILE *cfp, int8_t b) {
+-  // Not fputc(). In picolibc up to 1.8.11 (ESP-IDF 6.0.2) fwrite() can leave a full buffer, and fputc() then writes one byte behind it: into
+-  // the head of the next block of the heap. Saves crashed the badge in the levels where the lengths came out so.
+-  if (fwrite(&b, 1, 1, cfp->file) != 1)
++  if (fputc(b, cfp->file) == EOF)
+     ThrowCFileError(CFE_WRITING, cfp, strerror(errno));
+   cfp->position++;
+   // If text file & writing newline, increment again for LF
+-- 
+2.98.0
+

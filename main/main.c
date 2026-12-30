@@ -25,6 +25,7 @@
 #include "d3_tanmatsu.h"
 #include "tpk_crashlog.h"
 #include "tpk_sdlog.h"
+#include "tpk_start.h"
 
 static const char TAG[] = "main";
 
@@ -33,6 +34,7 @@ static const char TAG[] = "main";
 
 static void fatal_message(const char* message) {
     ESP_LOGE(TAG, "%s", message);
+    tpk_start_step_limit("message", 30);
     d3_screen_show(message, "Goes back to the launcher in 10 s");
     vTaskDelay(pdMS_TO_TICKS(10000));
     bsp_device_restart_to_launcher();
@@ -43,6 +45,7 @@ static void fatal_message(const char* message) {
 static esp_err_t mount_sd_card(void) {
     esp_err_t err = ESP_FAIL;
     for (int attempt = 0; attempt < 3; attempt++) {
+        tpk_start_step("card");
         err = bsp_storage_mount_advanced(BSP_STORAGE_TYPE_SDCARD, D3_SD_MOUNT, MAX_FILES, false);
         if (err == ESP_OK) {
             return ESP_OK;
@@ -54,13 +57,16 @@ static esp_err_t mount_sd_card(void) {
 }
 
 void app_main(void) {
+    // From here each step of the start has a limit of CONFIG_TPK_START_STEP_SECONDS, or its own: a start that hangs
+    // becomes a restart, a report in crash.txt and the launcher. A watchdog reset can come without a record: that run
+    // is over too.
+    const bool crashed = tpk_start_begin() || tpk_crashlog_previous_reset_crashed();
 #if !defined(D3_PLAY) || defined(D3_KEYS_TEST)
     d3_autotest_guard();
 #endif
-    // A watchdog reset can come without a record: that run is over too.
-    const bool crashed = tpk_crashlog_pending() || tpk_crashlog_previous_reset_crashed();
 
     // Never erase NVS here: the launcher's settings (WiFi) live in it.
+    tpk_start_step("nvs");
     nvs_flash_init();
 
     const bsp_configuration_t bsp_configuration = {
@@ -70,6 +76,7 @@ void app_main(void) {
                 .num_fbs                = 1,
             },
     };
+    tpk_start_step("badge");
     esp_err_t res = bsp_device_initialize(&bsp_configuration);
     if (res != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize the BSP: %s", esp_err_to_name(res));
@@ -86,6 +93,7 @@ void app_main(void) {
         return;
     }
 
+    tpk_start_step("log");
     mkdir(D3_GAME_DIR, 0777);
     mkdir(D3_OWN_DIR, 0777);
     // No serial console on the Tanmatsu: the log goes to the card. Two older ones stay.
@@ -99,9 +107,10 @@ void app_main(void) {
     esp_app_get_elf_sha256(elf, sizeof(elf));
     ESP_LOGI(TAG, "Descent 3 %s, ELF %s", app->version, elf);
 
-    // A crash early in start-up must not take its own report with it.
-    tpk_crashlog_report();
-    tpk_crashlog_report_stall();
+    // What ended the run before this one: a crash, a stall or a start that hung. In the log, and in a file of its own
+    // that stays when the logs have moved on.
+    tpk_start_step("report");
+    tpk_crashlog_report_file(D3_OWN_DIR "/crash.txt");
     tpk_sdlog_flush();
     if (crashed) {
         ESP_LOGW(TAG, "The previous run crashed (reset reason %d)", (int)esp_reset_reason());
@@ -114,6 +123,7 @@ void app_main(void) {
 #if !defined(D3_PLAY) || defined(D3_KEYS_TEST)
     d3_autotest_load();
 #endif
+    tpk_start_step("screen");
     d3_screen_show("Loading the engine...", D3_FOOTER);
     tpk_sdlog_flush();
     d3_tanmatsu_start();

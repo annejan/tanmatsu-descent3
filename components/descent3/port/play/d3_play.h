@@ -23,6 +23,7 @@ void     d3_input_test_pad(int buttons);      // of a pad that is not there; -1:
 void     d3_keys_again(void);                // leaves the game, and the app starts again
 void     d3_keys_log(const char* line);      // a line of the engine's log
 unsigned d3_keys_pictures(void);             // so many are on the panel since the start
+int64_t  d3_keys_quiet_us(void);             // the longest time without d3_host_progress() since the last call of this
 void     d3_keys_picture(const char* path);  // the last one, to a file
 // d3_refresh.c: late refreshes of the panel, in the same test
 void d3_refresh_picture(void);  // the game shows a picture

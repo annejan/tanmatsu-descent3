@@ -33,6 +33,7 @@
 #include "tpk_display.h"
 #include "tpk_profiler.h"
 #include "tpk_sdlog.h"
+#include "tpk_start.h"
 #include "unpack.h"
 
 static const char TAG[] = "d3";
@@ -92,7 +93,22 @@ void d3_host_log(const char* line) {
 void d3_host_log_sync(void) {
     tpk_sdlog_sync();
 }
+#ifdef D3_KEYS_TEST
+static volatile int64_t alive_at, quiet_longest;
+int64_t d3_keys_quiet_us(void) {
+    const int64_t now = d3_host_us() - alive_at, longest = quiet_longest > now ? quiet_longest : now;
+    quiet_longest = 0;
+    return longest;
+}
+#endif
 void d3_host_progress(void) {
+#ifdef D3_KEYS_TEST
+    const int64_t now = d3_host_us();
+    if (now - alive_at > quiet_longest) {
+        quiet_longest = now - alive_at;
+    }
+    alive_at = now;
+#endif
     tpk_crashlog_progress();
 }
 // Free sizes only, never the largest free block: heap_caps_get_largest_free_block() and heap_caps_get_info() walk the
@@ -315,6 +331,7 @@ static void heartbeat_task(void* arg) {
 
 static void fatal(const char* message) {
     ESP_LOGE(TAG, "%s", message);
+    tpk_start_step_limit("message", 30);  // no effect once the start is over
     tpk_sdlog_flush();
     d3_screen_show(message, "Goes back to the launcher in 10 s");
     vTaskDelay(pdMS_TO_TICKS(10000));
@@ -354,6 +371,8 @@ static bool files_there(char* error, size_t error_size) {
 static void game_main(void* arg) {
     (void)arg;
     game_task = xTaskGetCurrentTaskHandle();
+    // Unpacking takes minutes: the stall detector looks after it, by unpack_progress()
+    tpk_start_step_limit("game files", 0);
     mkdir(D3_GAME_DIR, 0777);
     mkdir(D3_OWN_DIR, 0777);
     mkdir(D3_OWN_DIR "/tmp", 0777);
@@ -373,6 +392,7 @@ static void game_main(void* arg) {
         fatal(error);
     }
 #endif
+    tpk_start_step_limit("engine file", 60);
     if (!d3_plugin_load(D3_PLUGIN, error, sizeof(error))) {
         fatal(error);
     }
@@ -383,6 +403,7 @@ static void game_main(void* arg) {
     ESP_LOGI(TAG, "Starting the engine: PSRAM %u free, internal %u free", (unsigned)m.psram_free,
              (unsigned)m.internal_free);
     tpk_sdlog_flush();
+    tpk_start_done();  // from here the stall detector alone
     d3_host_exit(d3_plugin_run());
 }
 
@@ -404,7 +425,9 @@ void d3_tanmatsu_start(void) {
     heap_caps_register_failed_alloc_callback(alloc_failed);
     raise_key_tasks();
 #ifdef D3_PLAY
+    tpk_start_step("sound");
     d3_sound_start();
+    tpk_start_step("controls");
     d3_input_start();
 #ifdef D3_KEYS_TEST
     d3_keys_prepare();
@@ -414,6 +437,7 @@ void d3_tanmatsu_start(void) {
     // Above the drawing (4), which can fill core 1
     xTaskCreatePinnedToCore(heartbeat_task, "d3-heartbeat", 5120, NULL, 5, NULL, 1);
     tpk_crashlog_watch();
+    tpk_start_step("engine task");
     const unsigned kb = internal_stack_kb();
     if (kb && xTaskCreatePinnedToCoreWithCaps(game_main, "d3-game", kb * 1024, NULL, 5, NULL, 0,
                                               MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) == pdPASS) {
