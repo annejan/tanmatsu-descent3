@@ -54,6 +54,7 @@ Copy these files from the game's folder to the folder `descent3` on the SD card,
 /sd/descent3/user/                   made by the app: your pilots and saved games
 /sd/descent3/tmp/                    made by the app
 /sd/descent3/d3-log.txt              made by the app: the log of the last run
+/sd/descent3/crash.txt               made by the app: why a run before ended by a crash or a hang
 ```
 
 - **Steam**: the names and sizes above are those of the Steam edition, the one that was tested. Its `extra.hog` (212 MB)

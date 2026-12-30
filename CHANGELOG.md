@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+- A briefing, the windows to save and to load, and the main menu with the music off can stay open as long as you like. Before,
+  the game went back to the launcher after four minutes there, and what was not saved was lost.
+- A start that hangs ends in the launcher, after 20 seconds in most of its steps. Before, the badge stayed there until you
+  switched it off.
+- After a crash or a hang the next start writes `/sd/descent3/crash.txt`. Send that file with a report of the problem.
+- Pilots, saved games and settings of the older versions stay as they are.
+
 ## 0.1.2
 
 - Volume, brightness, detail and the other settings are kept when the game starts again. Before, they were lost.
