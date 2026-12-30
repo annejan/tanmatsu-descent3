@@ -808,6 +808,43 @@ view 74, depth 84, own detail level; at the first start 1.00, 0.50, 1.50, 72, 90
 Not done: the branch `save-blocks` (saves in blocks of 64 kB, with sound going on). Missing: the simulator over a save, the whole key script,
 the patch on top of this branch, a run on the badge.
 
+### 0.1.3: port kit v0.3.0, 2026-12-30
+
+State before: 0.1.2 (tag v0.1.2, 64be52a) is released and in the app repository (pull request 420, merged on 2026-12-29; its `d3.plg` is
+the one of the release). This work is on the branch `port-kit-0.3.0`, three commits and these notes on top of `fixes-0.1.2`.
+
+1. **The start** (`main/main.c`, `port/app/d3_app.c`): steps app_main, nvs, badge, card (again for each try), log, report, screen, sound,
+   controls, engine task with 20 s each; "engine file" 60 s; "game files" without a limit, because unpacking takes minutes and tells the
+   stall detector about each file; a message on the screen 30 s, because it stays for 10 s. `tpk_start_done()` comes just before the engine
+   runs. From there the stall detector looks.
+2. **The report** of a crash, a stall or a hang goes to `/sd/descent3/crash.txt` too (a test build: `/sd/descent3-test/crash.txt`).
+3. **picolibc**: the kit's `tpk_picolibc_fix` in the app's link in place of our fwrite() in `cf_WriteByte()` and `cfprintf()` (patch 0063 takes
+   those two back). `tools/rv/putc.sh` on the simulator: one write outside the block without the repair, none with it.
+4. **The stall detector left games that only waited.** `CONFIG_FREERTOS_USE_TRACE_FACILITY` was on in 0.1.0 to 0.1.2 already, with a limit of
+   240 s, and only a card read and a picture of the flight counted as signs of life. Menus gave one only by the music that they read.
+
+   | Quiet for, on the PC (`tools/watch.sh`) | 0.1.2 | now |
+   |---|---|---|
+   | main menu 75 s, options, missions, with music | under 1 s | 0.1 s |
+   | main menu 40 s, music off | 42.1 s, all of it | 0.1 s |
+   | briefing, 15 s there | 15.5 s, all of it | 0.1 s |
+   | window to save, window to load, 10 s each | 10.3 s, all of it | 0.1 s |
+   | Esc menu, mission log and map in flight, with music | under 1 s | 0.1 s |
+   | loading screen of a saved game | 7.8 s | 0.1 s |
+
+   So 0.1.2 goes back to the launcher after four minutes in a briefing, and what was not saved is lost. From the code and these figures; on
+   the badge nobody waited that long. Now the look at the keys (`pump()`) and each picture (`soft_show()`) count too, and the limit is
+   120 s. The longest load that was measured on the badge took 48 s in all.
+5. `host/keys/kit/keys.txt` is the script for the badge. Each note names the longest quiet stretch since the note before.
+
+Checks on the PC: saves of 0.1.0, 0.1.1 (level 1 and level 8, made on the badge or with its code) and 0.1.2 (made on the PC) load and the flight goes on;
+the settings are the same after a new start (0 of 5 pages differ); the script for the badge ends in 147 s, also with address checks (no
+report); two random walks of 160 steps, one by pad and one by keys, come to their end. In the build: `sdkconfig.h` has the trace facility,
+the entry point is `tpk_start_entry`, `fdopen()` names `__wrap___bufio_put`, the page check of the app is silent. `d3.plg` is no image
+of the bootloader (the app reads it into PSRAM), so that check does not apply to it.
+
+Not tested: everything of this version on the badge. The kit's own example made a hang, a crash and a stall there, this app did not.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
@@ -821,6 +858,13 @@ the patch on top of this branch, a run on the badge.
   without them.
 
 ## Lessons for the skill
+
+- **A stall detector that hears only card reads and game frames ends a game that waits for the player.** Descent 3's briefings, its windows to
+  save and to load, and its main menu with the music off gave no sign of life; music that is read from the card hid it in the other menus.
+  Call `tpk_crashlog_progress()` in the look at the keys, and measure it: print each stretch over a second without a call on the PC while a
+  script leaves every window open, once with the music off. Source: tools/watch.sh, host/keys/waits.txt. Badge: no. Belongs: diagnostics.md.
+- A new port kit changes `dependencies.lock` (the hash of its manifests) in the first build. Commit it with the
+  update. Source: the commit "Component lock". Badge: no. Belongs: scaffold/build.md.
 
 - **Test the end of a large level, not only its flight.** Screens between levels may load everything at once while the old level is still in
   memory: in Descent 3 a briefing took 9 MB, and no flight, save or load by script had shown it. End each level by the state that its
