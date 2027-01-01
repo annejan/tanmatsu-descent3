@@ -9,6 +9,7 @@ idf_component_register(
 		nvs_flash
 		badge-bsp
 		descent3
+		tpk_audio
 		tpk_sdlog
 		tpk_crashlog
 		tpk_picolibc_fix

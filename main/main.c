@@ -23,6 +23,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "d3_tanmatsu.h"
+#include "tpk_audio.h"
 #include "tpk_crashlog.h"
 #include "tpk_sdlog.h"
 #include "tpk_start.h"
@@ -83,6 +84,10 @@ void app_main(void) {
         bsp_device_restart_to_launcher();
         return;
     }
+
+    // The launcher's volume, at each start: the game stores none of its own for the speaker. Read here, in a task with its
+    // stack in internal RAM: NVS reads the flash chip, which the game's task must not do. d3_sound_start() plays at it.
+    tpk_audio_set_volume(tpk_audio_launcher_volume());
 
     if (mount_sd_card() != ESP_OK) {
         if (crashed) {

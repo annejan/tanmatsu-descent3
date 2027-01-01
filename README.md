@@ -97,6 +97,8 @@ All of them can be changed in the game's menu: Esc or Start, then OPTIONS, CONFI
 | On the automap: terrain, back to the ship, upright, close | F1, F2, F3, Esc | X, Y, left stick button, B | |
 | Volume; frame rate; back to the launcher | volume keys; F6 (purple diamond); power button | | |
 
+The sound starts at the launcher's volume each time; a change with the volume keys holds until you leave the game.
+
 Saving writes the new game beside the old one first, so a save that is cut off does not take the older one with it.
 
 ## Build

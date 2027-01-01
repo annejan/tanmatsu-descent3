@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4
+
+- The sound starts at the volume that you set in the launcher, for the speaker or for headphones. Before, it always started at
+  the highest. The volume keys change it until you leave the game, as before; the game does not store it. The volumes of
+  effects and music in the options are another thing, and they are kept.
+- The licence file of the app has the notice of the motion sensor's driver, which was missing.
+- The common code of the badge's ports is its version 0.4.2. In the game itself nothing changed.
+- Pilots, saved games and settings of the older versions stay as they are.
+
 ## 0.1.3
 
 - A briefing, the windows to save and to load, and the main menu with the music off can stay open as long as you like. Before,
