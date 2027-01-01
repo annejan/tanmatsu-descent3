@@ -866,6 +866,8 @@ From the tag v0.1.3 (fecf873), on the branch `update-kit-0.4.2`.
   Other ports lost about 11 KB of free internal RAM by it. 0.1.3 had 152,495 bytes free at the least (on the badge, with a USB mouse), so there is room.
 - **Run on the PC by script** (90 s, the play build of this version, Steam's files): main menu, briefing, level 1, a short flight, saved and loaded
   ("Game restored."), the power button. 17 pictures a second as set, the longest stretch without a sign of life 0.083 s. The script fired no shot.
+- **`mkdir("/sd")` fails with EINVAL in v6.1.1** (EEXIST before), and that stopped the port of Elite Force. Not this game: the port's own `mkdir()` calls start at `/sd/descent3`, and `create_directories()` asks for the state
+  first. The script above ran on the PC with a `mkdir()` that answers as the card does: saved and loaded, and the root was never asked for.
 - Not run on the badge yet.
 
 ## Decisions for a port, if one starts
