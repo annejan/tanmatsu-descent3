@@ -845,6 +845,29 @@ of the bootloader (the app reads it into PSRAM), so that check does not apply to
 
 Not tested: everything of this version on the badge. The kit's own example made a hang, a crash and a stall there, this app did not.
 
+### 0.1.4: port kit v0.4.2 and ESP-IDF v6.1.1, 2027-01-01
+
+From the tag v0.1.3 (fecf873), on the branch `update-kit-0.4.2`.
+
+- **The volume at the start** is the launcher's (`tpk_audio_launcher_volume()`, read in `app_main()`: the game's task has its stack in PSRAM). Before, it was the
+  kit's 100. The game never stored the speaker's volume, so there is no old value to sort out; the volumes of effects and music are the engine's own.
+  Loudness in 90 s of a run by script on the PC: 54 s have sound (it stops while a level loads), with a median of -23 dBFS for a second, the loudest tenth from -18.5,
+  a peak of -3.6 and no sample at the limit. The launcher at 70 is about 27 dB below the 100 of before. How that sounds has to be heard on the badge.
+- **A tap of the pad and a click of the mouse**: nothing to change. `sample_pad()` collects the buttons every 10 ms in a task of its own, and
+  `badge_hid_take_state()` gives each press and release since the last look.
+- **ESP-IDF v6.1.1** needed no change of the code. The log's least free memory now counts from the start of `app_main()`, because v6.1's own value is 64 KB too low.
+
+  | Release build | v6.0.2 | v6.1.1 |
+  |---|---|---|
+  | `descent3.bin`, bytes | 899,568 | 925,568 |
+  | `d3.plg`, bytes | 3,486,208 | 3,486,208 |
+  | Internal RAM of the app's sections, bytes | 103,128 | 104,080 |
+
+  Other ports lost about 11 KB of free internal RAM by it. 0.1.3 had 152,495 bytes free at the least (on the badge, with a USB mouse), so there is room.
+- **Run on the PC by script** (90 s, the play build of this version, Steam's files): main menu, briefing, level 1, a short flight, saved and loaded
+  ("Game restored."), the power button. 17 pictures a second as set, the longest stretch without a sign of life 0.083 s. The script fired no shot.
+- Not run on the badge yet.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
