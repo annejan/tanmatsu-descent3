@@ -16,6 +16,7 @@
 #include "bsp/display.h"
 #include "bsp/storage.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -65,6 +66,10 @@ void app_main(void) {
 #if !defined(D3_PLAY) || defined(D3_KEYS_TEST)
     d3_autotest_guard();
 #endif
+
+    // The least free memory in the log counts from here. From v6.1 on ESP-IDF counts the pool of
+    // CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL as empty at first, and its own value is 64 KB too low.
+    heap_caps_monitor_local_minimum_free_size_start();
 
     // Never erase NVS here: the launcher's settings (WiFi) live in it.
     tpk_start_step("nvs");

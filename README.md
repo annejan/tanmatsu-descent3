@@ -103,7 +103,7 @@ Saving writes the new game beside the old one first, so a save that is cut off d
 
 ## Build
 
-You need ESP-IDF 6.0.2 and about 1.5 GB of disk space.
+You need ESP-IDF 6.1.1 and about 1.5 GB of disk space.
 
 ```
 git clone --recurse-submodules https://github.com/annejan/tanmatsu-descent3

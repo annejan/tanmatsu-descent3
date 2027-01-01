@@ -6,7 +6,8 @@
   the highest. The volume keys change it until you leave the game, as before; the game does not store it. The volumes of
   effects and music in the options are another thing, and they are kept.
 - The licence file of the app has the notice of the motion sensor's driver, which was missing.
-- The common code of the badge's ports is its version 0.4.2. In the game itself nothing changed.
+- The app is built with ESP-IDF v6.1.1, and the common code of the badge's ports is its version 0.4.2. In the game itself
+  nothing changed.
 - Pilots, saved games and settings of the older versions stay as they are.
 
 ## 0.1.3
