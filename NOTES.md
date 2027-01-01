@@ -870,6 +870,12 @@ From the tag v0.1.3 (fecf873), on the branch `update-kit-0.4.2`.
   first. The script above ran on the PC with a `mkdir()` that answers as the card does: saved and loaded, and the root was never asked for.
 - Not run on the badge yet.
 
+**0.1.4 on the badge, 2027-01-01, by script** (key test build of 4cb1db7, `keys.txt`; its folder is `/sd/descent3-test`, for its `d3.plg`
+too): main menu at 49.0 s, level 1 at 95 s, flight 40.6 pictures a second over 16.1 s, `saveg000` of 654,022 bytes with the end mark,
+loaded, end at 147 s. Volume 97 from the launcher. 35 gaps in the sound in the whole run; logs of the build before had 37 and 23. Least free
+internal RAM 120,399 bytes, PSRAM 10.6 MB. No late refresh. The release build draws its main menu at 19 pictures a second. At 45 s it still
+loads and shows no new picture for seconds: a look at that moment says nothing.
+
 ## Decisions for a port, if one starts
 
 - Start from the branch `memory-cuts`: `patches/` on upstream `f139fdd`. The engine is changed inside, so this is a
