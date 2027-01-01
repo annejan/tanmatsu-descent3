@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5
+
+- With a Stadia controller each trigger also did what the other one does: the primary and the secondary weapon fired together.
+  Now the right trigger fires the primary weapon and the left one the secondary. Other controllers did not have this fault.
+- The common code of the badge's ports is its version 0.4.3. In the game itself nothing changed.
+
+Tested on a PC with the reports of a real Stadia controller, in the port kit's own test. Not played by hand.
+
 ## 0.1.4
 
 - The sound starts at the volume that you set in the launcher, for the speaker or for headphones. Before, it always started at
